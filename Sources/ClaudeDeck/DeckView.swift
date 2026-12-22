@@ -120,6 +120,9 @@ struct DeckView: View {
                                     Text(verbatim: state.sidebarTitle(chat)).lineLimit(1).font(.body.weight(.medium))
                                     if chat.id == state.sendingID {
                                         Label("응답 중", systemImage: "ellipsis.circle").font(.caption).foregroundStyle(Palette.orange)
+                                    } else if state.hasPendingEdit(for: chat) {
+                                        Text(state.demo ? "수정안 검토" : chat.provider.title + " · 수정안 검토")
+                                            .font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
                                     } else if !state.demo {
                                         Text(chat.provider.title).font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
                                     }

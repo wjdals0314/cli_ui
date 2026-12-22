@@ -22,6 +22,10 @@ final class Workspace: ObservableObject {
         return "작성 중인 초안 \(number)"
     }
 
+    func hasPendingEdit(for chat: Conversation) -> Bool {
+        chat.provider == provider && drafts[chat.id]?.pendingEdit != nil
+    }
+
     func deletionNotice(_ chat: Conversation) -> String {
         if chat.turns.isEmpty { return "‘\(sidebarTitle(chat))’의 입력 내용과 첨부 선택을 지웁니다. 복구할 수 없어요." }
         let hasDraft = drafts.contains { id, value in

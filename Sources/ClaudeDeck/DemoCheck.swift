@@ -100,7 +100,8 @@ enum DemoCheck {
         state.text = "다른 대화"
         try await waitForReply(state)
         guard state.active?.id == other.id, state.text == "다른 대화", state.pendingEdit == nil,
-              state.files.isEmpty, !state.editing else { throw Failure.conversation }
+              state.files.isEmpty, !state.editing, state.hasPendingEdit(for: origin), !state.hasPendingEdit(for: other)
+        else { throw Failure.conversation }
         state.switchTo(origin)
         guard state.editing, state.files.first?.path == file.path, let approved = state.pendingEdit, approved.id != cancelled.id else { throw Failure.conversation }
         guard let draft = state.unsent.first, draft.id == other.id else { throw Failure.conversation }
@@ -110,7 +111,7 @@ enum DemoCheck {
         else { throw Failure.conversation }
         state.switchTo(origin)
         state.applyEdit(approved)
-        guard state.active?.id == chat.id, state.pendingEdit == nil,
+        guard state.active?.id == chat.id, state.pendingEdit == nil, !state.hasPendingEdit(for: origin),
               try String(contentsOf: url, encoding: .utf8).contains("안녕하세요"),
               state.files.first?.text == approved.replacement,
               let stored = try History(paths: paths).load().first(where: { $0.id == chat.id }),
