@@ -2,14 +2,22 @@ import Foundation
 import Darwin
 
 public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable {
-    case console, openRouter
+    case console, openRouter, openAI
 
     public var id: String { rawValue }
-    public var title: String { self == .console ? "Claude Console" : "OpenRouter" }
-    public var model: String { self == .console ? "default" : RouterModel.defaultModel.id }
+    public var title: String {
+        switch self { case .console: return "Claude Console"; case .openRouter: return "OpenRouter"; case .openAI: return "OpenAI" }
+    }
+    public var model: String {
+        switch self { case .console: return "default"; case .openRouter: return RouterModel.defaultModel.id; case .openAI: return "gpt-5-mini" }
+    }
 
     func accepts(model: String) -> Bool {
-        self == .console ? model == self.model : RouterModel(model) != nil
+        switch self {
+        case .console: return model == self.model
+        case .openRouter: return RouterModel(model) != nil
+        case .openAI: return OpenAIKey.acceptsModel(model)
+        }
     }
 }
 
@@ -57,11 +65,15 @@ public struct Conversation: Codable, Identifiable, Sendable {
     }
     public var interrupted: Bool { turns.last?.role == .user }
 
-    public init(project: ProjectFolder, provider: ChatProvider = .console, routerModel: RouterModel = .defaultModel) {
+    public init(project: ProjectFolder, provider: ChatProvider = .console, routerModel: RouterModel = .defaultModel, openAIModel: String? = nil) {
         id = UUID()
         self.project = project
         self.provider = provider
-        model = provider == .openRouter ? routerModel.id : provider.model
+        switch provider {
+        case .console: model = provider.model
+        case .openRouter: model = routerModel.id
+        case .openAI: model = openAIModel.flatMap { OpenAIKey.acceptsModel($0) ? $0 : nil } ?? provider.model
+        }
     }
 
     private enum CodingKeys: String, CodingKey { case id, project, provider, model, turns, updated }
