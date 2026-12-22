@@ -59,6 +59,7 @@ public struct ClaudeRequest: Sendable {
             "--setting-sources", "", "--settings", settings, promptFlag, instructions
         ]
         if provider != .console { flags += ["--model", model] }
+        if provider != .openAI, let reasoning { flags += ["--effort", reasoning.rawValue] }
         return flags + [resuming ? "--resume" : "--session-id", id.uuidString.lowercased()]
     }
 

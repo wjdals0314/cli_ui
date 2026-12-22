@@ -119,6 +119,10 @@ enum DemoCheck {
         func answer(_ request: ClaudeRequest) async throws -> String {
             _ = try request.payload()
             guard request.files.isEmpty else { throw Failure.provider }
+            if let effort = request.reasoning, request.provider != .openAI {
+                guard let flag = request.arguments.firstIndex(of: "--effort"), request.arguments[flag + 1] == effort.rawValue
+                else { throw Failure.provider }
+            }
             return request.provider.title + (request.resuming ? " 재개" : " 시작")
         }
     }
@@ -146,7 +150,7 @@ enum DemoCheck {
               state.saveOpenAIModel("gpt-6.3-astra"),
               !state.selectReasoning(.none),
               state.selectReasoning(.max),
-              state.selectedReasoning.title == "Max"
+              state.selectedReasoning?.title == "Max"
         else { throw Failure.provider }
         let host = NSHostingView(rootView: SetupView(state: state))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
@@ -176,7 +180,7 @@ enum DemoCheck {
         guard reopened.ready, reopened.active?.id == savedChat.id,
               reopened.modelLabel == "gpt-6.3-astra", reopened.selectedReasoning == .max else { throw Failure.provider }
         reopened.text = "이어서"
-        guard reopened.selectReasoning(.xhigh), reopened.selectedReasoning.title == "XHigh",
+        guard reopened.selectReasoning(.xhigh), reopened.selectedReasoning?.title == "XHigh",
               reopened.active?.id == savedChat.id, reopened.active?.turns.count == savedChat.turns.count,
               reopened.text == "이어서" else { throw Failure.provider }
         let composer = NSHostingView(rootView: DeckView(state: reopened))
@@ -208,6 +212,7 @@ enum DemoCheck {
         try Data("let example = 1".utf8).write(to: file, options: .withoutOverwriting)
         state.start(try ProjectFolder(url: project))
         state.setup = false
+        guard state.selectReasoning(.high), state.selectedReasoning == .high else { throw Failure.provider }
         state.text = "첫 질문"
         try await send(state)
         guard let first = state.active, first.turns.last?.text == "Claude Console 시작" else { throw Failure.provider }
@@ -238,6 +243,7 @@ enum DemoCheck {
         state.text = token
         state.send()
         guard !state.sending, state.chats.count == 1, state.notice != nil else { throw Failure.provider }
+        guard state.selectReasoning(.xhigh), state.selectedReasoning == .xhigh else { throw Failure.provider }
         state.text = "두 번째 질문"
         try await send(state)
         guard let router = state.active, router.provider == .openRouter, router.turns.last?.text == "OpenRouter 시작"

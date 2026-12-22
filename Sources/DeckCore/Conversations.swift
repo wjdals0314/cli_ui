@@ -12,6 +12,11 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
         switch self { case .console: return "default"; case .openRouter: return RouterModel.defaultModel.id; case .openAI: return OpenAIModel.recommended.id }
     }
 
+    public func reasoningOptions(for model: String) -> [OpenAIReasoning] {
+        if self == .openAI { return OpenAIModel.preset(model)?.efforts ?? [] }
+        return OpenAIReasoning.allCases.filter { $0 != .none }
+    }
+
     func accepts(model: String) -> Bool {
         switch self {
         case .console: return model == self.model
@@ -110,7 +115,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
         if provider == .openAI, let preset = OpenAIModel.preset(model) {
             self.reasoning = reasoning.flatMap { preset.efforts.contains($0) ? $0 : nil } ?? .medium
         } else {
-            self.reasoning = nil
+            self.reasoning = reasoning.flatMap { provider.reasoningOptions(for: model).contains($0) ? $0 : nil }
         }
     }
 
@@ -133,14 +138,14 @@ public struct Conversation: Codable, Identifiable, Sendable {
         }
         reasoning = try record.decodeIfPresent(OpenAIReasoning.self, forKey: .reasoning)
         if let reasoning {
-            guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(reasoning) == true
+            guard provider.reasoningOptions(for: model).contains(reasoning)
             else { throw DeckError.archive }
         }
     }
 
     @discardableResult
     public mutating func setReasoning(_ value: OpenAIReasoning) -> Bool {
-        guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(value) == true else { return false }
+        guard provider.reasoningOptions(for: model).contains(value) else { return false }
         reasoning = value
         return true
     }

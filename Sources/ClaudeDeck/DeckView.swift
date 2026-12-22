@@ -278,15 +278,16 @@ struct DeckView: View {
                     Spacer()
                     Text(state.sending ? "중지" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
                         .font(.caption).foregroundStyle(Palette.quiet)
-                    if let preset = state.activeOpenAIPreset {
+                    if !state.reasoningOptions.isEmpty {
                         Menu {
-                            Picker("Reasoning effort", selection: Binding(get: { state.selectedReasoning },
-                                                                          set: { _ = state.selectReasoning($0) })) {
-                                ForEach(preset.efforts) { Text($0.title).tag($0) }
+                            ForEach(state.reasoningOptions) { effort in
+                                Button { state.selectReasoning(effort) } label: {
+                                    if state.selectedReasoning == effort { Label(effort.title, systemImage: "checkmark") }
+                                    else { Text(effort.title) }
+                                }
                             }
-                            .pickerStyle(.inline)
                         } label: {
-                            Label(state.selectedReasoning.title, systemImage: "brain")
+                            Label(state.selectedReasoning?.title ?? "Default", systemImage: "brain")
                                 .font(.callout.weight(.medium))
                                 .padding(.vertical, 7).padding(.horizontal, 9)
                                 .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
@@ -295,8 +296,9 @@ struct DeckView: View {
                         .fixedSize()
                         .accessibilityIdentifier("composer-reasoning-effort")
                         .accessibilityLabel("Reasoning effort")
-                        .accessibilityValue(state.selectedReasoning.title)
-                        .help("Reasoning effort")
+                        .accessibilityValue(state.selectedReasoning?.title ?? "Default")
+                        .help(state.provider == .openAI ? "Reasoning effort"
+                              : "Reasoning effort · Available levels depend on the provider and model")
                         .disabled(state.sending || state.checking || !state.canSave)
                     }
                     Button { state.sending ? state.stop() : state.send() } label: {

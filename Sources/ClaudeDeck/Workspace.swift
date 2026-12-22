@@ -97,14 +97,19 @@ final class Workspace: ObservableObject {
         return true
     }
 
-    var activeOpenAIPreset: OpenAIModel? {
-        guard !demo, provider == .openAI else { return nil }
-        return OpenAIModel.preset(active?.model ?? openAIModel)
+    var reasoningOptions: [OpenAIReasoning] {
+        guard !demo else { return [] }
+        return provider.reasoningOptions(for: active?.model ?? defaultModel)
     }
 
-    var selectedReasoning: OpenAIReasoning {
-        if let active { return active.reasoning ?? .medium }
-        return openAIReasoning
+    var selectedReasoning: OpenAIReasoning? {
+        if let active { return active.reasoning ?? (provider == .openAI ? .medium : nil) }
+        return provider == .openAI ? openAIReasoning : providerDefaults[provider]
+    }
+
+    private var providerDefaults: [ChatProvider: OpenAIReasoning] = [:]
+    private var draftReasoning: OpenAIReasoning? {
+        provider == .openAI ? openAIReasoning : providerDefaults[provider]
     }
 
     private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning) {
@@ -114,9 +119,13 @@ final class Workspace: ObservableObject {
 
     @discardableResult
     func selectReasoning(_ value: OpenAIReasoning) -> Bool {
-        guard !sending, !checking, task == nil, canSave, activeOpenAIPreset?.efforts.contains(value) == true
+        guard !sending, !checking, task == nil, canSave, reasoningOptions.contains(value)
         else { return false }
-        guard var chat = active else { setDefaultOpenAIReasoning(value); return true }
+        guard var chat = active else {
+            if provider == .openAI { setDefaultOpenAIReasoning(value) }
+            else { providerDefaults[provider] = value; objectWillChange.send() }
+            return true
+        }
         guard chat.reasoning != value else { return true }
         guard chat.setReasoning(value) else { return false }
         if let index = chats.firstIndex(where: { $0.id == chat.id }) {
@@ -248,7 +257,7 @@ final class Workspace: ObservableObject {
     }
 
     private func resetDraft() {
-        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning) }
+        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: draftReasoning) }
         modelInfo = nil
         rememberSelection()
         files = []
@@ -310,7 +319,7 @@ final class Workspace: ObservableObject {
         let model = defaultModel
         if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
         let firstDraft = active == nil ? text : nil
-        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning))
+        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: draftReasoning))
         if let firstDraft, active?.project == project { text = firstDraft }
     }
 
