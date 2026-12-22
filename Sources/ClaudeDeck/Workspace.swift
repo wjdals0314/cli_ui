@@ -2,6 +2,13 @@ import AppKit
 import SwiftUI
 import DeckCore
 
+protocol ChatPreferences: AnyObject {
+    func string(forKey key: String) -> String?
+    func set(_ value: Any?, forKey key: String)
+}
+
+extension UserDefaults: ChatPreferences {}
+
 @MainActor
 final class Workspace: ObservableObject {
     @Published private(set) var chats: [Conversation] = []
@@ -24,12 +31,13 @@ final class Workspace: ObservableObject {
     private let archive: History
     private let detectInstallation: @Sendable () -> Installation
     private let keys: any RouterKeyStore
-    private let preferences: UserDefaults?
+    private let preferences: (any ChatPreferences)?
     private static let providerPreference = "ClaudeDeck.selectedProvider"
+    private static let chatPreference = "ClaudeDeck.selectedConversation"
     private var task: Task<Void, Never>?
     private var loaded = false
 
-    init(paths: DeckPaths, demo: Bool = false, preferences: UserDefaults? = nil,
+    init(paths: DeckPaths, demo: Bool = false, preferences: (any ChatPreferences)? = nil,
          keys: any RouterKeyStore = KeychainRouterKeyStore(), responder: (any Responding)? = nil,
          detectInstallation: @escaping @Sendable () -> Installation = { Installation.inspect() }) {
         self.paths = paths
@@ -52,7 +60,11 @@ final class Workspace: ObservableObject {
             chats = try archive.load()
             let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
             provider = preferred ?? chats.first?.provider ?? .console
-            active = chats.first?.provider == provider ? chats.first : nil
+            if let selection = preferences?.string(forKey: Self.chatPreference) {
+                active = chats.first { $0.id.uuidString == selection && $0.provider == provider }
+            } else {
+                active = chats.first?.provider == provider ? chats.first : nil
+            }
             if demo && active == nil { try prepareExample() }
         } catch {
             canSave = false
@@ -84,16 +96,23 @@ final class Workspace: ObservableObject {
         plan = nil
         setupMessage = nil
         provider = value
-        preferences?.set(value.rawValue, forKey: Self.providerPreference)
         resetDraft()
         refreshRouterStatus()
     }
 
     private func resetDraft() {
         active = active.map { Conversation(project: $0.project, provider: provider) }
+        rememberSelection()
         files = []
         text = ""
         notice = nil
+    }
+
+    private func rememberSelection() {
+        // An unsent chat is not in History. Keep it unselected after restarting instead of
+        // silently reopening the previous session with a replacement credential.
+        preferences?.set(provider.rawValue, forKey: Self.providerPreference)
+        preferences?.set(active?.id.uuidString ?? "new", forKey: Self.chatPreference)
     }
 
     // A connection here is local. Authentication happens only on an explicit Send.
@@ -149,11 +168,11 @@ final class Workspace: ObservableObject {
         if provider != chat.provider {
             guard !demo else { return }
             provider = chat.provider
-            preferences?.set(provider.rawValue, forKey: Self.providerPreference)
             setupMessage = nil
             refreshRouterStatus()
         }
         active = chat
+        rememberSelection()
         files = []
         text = ""
         notice = nil

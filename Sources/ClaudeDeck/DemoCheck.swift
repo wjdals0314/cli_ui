@@ -61,6 +61,12 @@ enum DemoCheck {
         func delete() { lock.withLock { saved = nil } }
     }
 
+    private final class MockPreferences: ChatPreferences {
+        private var values: [String: String] = [:]
+        func string(forKey key: String) -> String? { values[key] }
+        func set(_ value: Any?, forKey key: String) { values[key] = value as? String }
+    }
+
     private struct MockClient: Responding {
         func answer(_ request: ClaudeRequest) async throws -> String {
             _ = try request.payload()
@@ -71,10 +77,11 @@ enum DemoCheck {
 
     private static func checkProviders(_ paths: DeckPaths) async throws {
         let keys = MockKeys()
+        let preferences = MockPreferences()
         let install = Installation(brew: URL(fileURLWithPath: "/opt/homebrew/bin/brew"),
                                    claude: URL(fileURLWithPath: "/Example/bin/mock-claude"))
         func workspace() -> Workspace {
-            Workspace(paths: paths, keys: keys, responder: MockClient(), detectInstallation: { install })
+            Workspace(paths: paths, preferences: preferences, keys: keys, responder: MockClient(), detectInstallation: { install })
         }
         let state = workspace()
         await state.load()
@@ -129,6 +136,10 @@ enum DemoCheck {
         try await render(host, "router-chat")
         await restored.connectRouter(token + "2")
         guard try keys.read() == token + "2", restored.active?.id != router.id else { throw Failure.provider }
+        let reopened = workspace()
+        await reopened.load()
+        guard reopened.active == nil, reopened.provider == .openRouter, reopened.chats.count == 2
+        else { throw Failure.provider }
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
         restored.switchTo(first)

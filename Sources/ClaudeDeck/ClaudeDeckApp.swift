@@ -28,7 +28,7 @@ struct ClaudeDeckApp: App {
 
     init() {
         let demo = CommandLine.arguments.contains("--demo")
-        _workspace = StateObject(wrappedValue: demo ? Self.makeExample() : Workspace(paths: DeckPaths(), preferences: .standard))
+        _workspace = StateObject(wrappedValue: demo ? Self.makeExample() : Workspace(paths: DeckPaths(), preferences: UserDefaults.standard))
     }
 
     private static func makeExample() -> Workspace {
