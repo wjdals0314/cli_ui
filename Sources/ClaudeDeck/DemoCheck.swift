@@ -5,7 +5,7 @@ import SwiftUI
 // Explicit offline self-check for both SwiftPM and the packaged executable.
 @MainActor
 enum DemoCheck {
-    enum Failure: Error { case rendering, conversation, setup }
+    enum Failure: Error { case rendering, conversation, setup, provider }
 
     static func run() async throws {
         _ = NSApplication.shared
@@ -13,6 +13,7 @@ enum DemoCheck {
         let paths = DeckPaths(root: fm.temporaryDirectory.appendingPathComponent("DeckCheck-\(UUID())"))
         defer { try? fm.removeItem(at: paths.root) }
         try await checkSetup(paths)
+        try await checkProviders(DeckPaths(root: try paths.directory("MockProviders")))
         let state = Workspace(paths: paths, demo: true)
         await state.load()
         guard let first = state.active, state.files.count == 1 else { throw Failure.conversation }
@@ -41,6 +42,100 @@ enum DemoCheck {
         window.setContentSize(NSSize(width: 900, height: 625))
         try await render(host, "resumed")
         window.orderOut(nil)
+    }
+
+    private final class MockKeys: RouterKeyStore, @unchecked Sendable {
+        private let lock = NSLock()
+        private var saved: String?
+        func contains() -> Bool { lock.withLock { saved != nil } }
+        func read() throws -> String {
+            try lock.withLock {
+                guard let saved else { throw RouterKeyError.missing }
+                return saved
+            }
+        }
+        func save(_ token: String) throws {
+            let valid = try RouterKey.validated(token)
+            lock.withLock { saved = valid }
+        }
+        func delete() { lock.withLock { saved = nil } }
+    }
+
+    private struct MockClient: Responding {
+        func answer(_ request: ClaudeRequest) async throws -> String {
+            _ = try request.payload()
+            guard request.files.isEmpty else { throw Failure.provider }
+            return request.provider.title + (request.resuming ? " 재개" : " 시작")
+        }
+    }
+
+    private static func checkProviders(_ paths: DeckPaths) async throws {
+        let keys = MockKeys()
+        let install = Installation(brew: URL(fileURLWithPath: "/opt/homebrew/bin/brew"),
+                                   claude: URL(fileURLWithPath: "/Example/bin/mock-claude"))
+        func workspace() -> Workspace {
+            Workspace(paths: paths, keys: keys, responder: MockClient(), detectInstallation: { install })
+        }
+        let state = workspace()
+        await state.load()
+        let project = try paths.directory("Sample")
+        let file = project.appendingPathComponent("Sample.swift")
+        try Data("let example = 1".utf8).write(to: file, options: .withoutOverwriting)
+        state.start(try ProjectFolder(url: project))
+        state.setup = false
+        state.text = "첫 질문"
+        try await send(state)
+        guard let first = state.active, first.turns.last?.text == "Claude Console 시작" else { throw Failure.provider }
+        try state.attach([file])
+        state.text = "보내지 않을 내용"
+        state.selectProvider(.openRouter)
+        guard !state.ready, state.active?.id != first.id, state.active?.turns.isEmpty == true,
+              state.files.isEmpty, state.text.isEmpty else { throw Failure.provider }
+        state.text = "다른 공급자에 보낼 질문"
+        state.send()
+        state.preview(.console)
+        guard state.setup, state.plan == nil, !state.sending, state.chats.count == 1 else { throw Failure.provider }
+
+        let setup = NSHostingView(rootView: SetupView(state: state, enterExample: {}).preferredColorScheme(.light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: setup.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = setup
+        defer { window.orderOut(nil) }
+        try await render(setup, "router", minimum: (550, 350))
+        await state.connectRouter("invalid")
+        guard !state.ready, !keys.contains(), state.setupMessage != nil else { throw Failure.provider }
+        let token = ["sk", "or", UUID().uuidString].joined(separator: "-")
+        await state.connectRouter(token)
+        guard state.ready, try keys.read() == token, state.chats.count == 1 else { throw Failure.provider }
+        window.setContentSize(setup.fittingSize)
+        try await render(setup, "connected", minimum: (550, 350))
+        state.setup = false
+        state.text = token
+        state.send()
+        guard !state.sending, state.chats.count == 1, state.notice != nil else { throw Failure.provider }
+        state.text = "두 번째 질문"
+        try await send(state)
+        guard let router = state.active, router.provider == .openRouter, router.turns.last?.text == "OpenRouter 시작"
+        else { throw Failure.provider }
+        let restored = workspace()
+        await restored.load()
+        guard restored.provider == .openRouter, restored.active?.id == router.id else { throw Failure.provider }
+        restored.text = "이어서"
+        try await send(restored)
+        guard restored.active?.turns.last?.text == "OpenRouter 재개" else { throw Failure.provider }
+        let host = NSHostingView(rootView: DeckView(state: restored))
+        window.contentView = host
+        window.setContentSize(NSSize(width: 900, height: 610))
+        try await render(host, "router-chat")
+        await restored.connectRouter(token + "2")
+        guard try keys.read() == token + "2", restored.active?.id != router.id else { throw Failure.provider }
+        await restored.deleteRouterKey()
+        guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
+        restored.switchTo(first)
+        restored.text = "다시 Console에서"
+        try await send(restored)
+        guard restored.active?.id == first.id, restored.active?.turns.last?.text == "Claude Console 재개",
+              restored.chats.count == 2 else { throw Failure.provider }
     }
 
     private static func checkSetup(_ paths: DeckPaths) async throws {

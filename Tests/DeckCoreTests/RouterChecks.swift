@@ -59,7 +59,7 @@ enum RouterChecks {
             guard env["ANTHROPIC_AUTH_TOKEN"] == nil, env["ANTHROPIC_BASE_URL"] == nil,
                   env["ANTHROPIC_API_KEY"] == nil, env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == nil,
                   option("--model") == nil else { throw Failure.isolation }
-            // A fallback to Console would return success, making the negative checks fail.
+            if prompt == "모의 연결 실패" { exit(3) }
         } else {
             guard root.lastPathComponent == "OpenRouter", option("--model") == "sonnet",
                   env["ANTHROPIC_BASE_URL"] == "https://openrouter.ai/api",
@@ -121,14 +121,18 @@ enum RouterChecks {
 
         do { _ = try await client.answer(request(router, "불일치")); throw Failure.unexpectedAnswer }
         catch DeckError.badSession {}
+        let nativeReads = vault.reads
+        do { _ = try await client.answer(request(native, "실패")); throw Failure.unexpectedAnswer }
+        catch ProcessFailure.failed {}
+        guard vault.reads == nativeReads else { throw Failure.isolation }
         for scenario in ["실패", "노출"] {
             let before = vault.reads
             do {
                 _ = try await client.answer(request(router, scenario))
                 throw Failure.unexpectedAnswer
-            } catch let failure as Failure { throw failure }
-            catch {
-                guard vault.reads == before + 1, !RouterKey.resemblesKey(error.localizedDescription)
+            } catch let failure as DeckError {
+                let expected: DeckError = scenario == "실패" ? .routerFailed : .invalidOutput
+                guard failure == expected, vault.reads == before + 1, !RouterKey.resemblesKey(failure.localizedDescription)
                 else { throw Failure.leakage }
             }
         }
