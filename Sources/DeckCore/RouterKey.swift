@@ -30,7 +30,7 @@ public enum RouterKey {
     }
 
     public static func resemblesKey(_ value: String) -> Bool {
-        value.range(of: #"(?i)sk-or-[a-z0-9_-]+"#, options: .regularExpression) != nil
+        value.range(of: #"(?i)sk-or-[a-z0-9_-]{14,}"#, options: .regularExpression) != nil
     }
 }
 

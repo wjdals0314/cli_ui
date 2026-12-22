@@ -115,6 +115,9 @@ public struct ClaudeClient: Responding {
         }
         // A Keychain prompt may take time. Recheck the exact attachments after that prompt.
         let input = try request.payload()
+        if request.provider == .openRouter {
+            guard try inspect().executable() == binary else { throw DeckError.unsupported }
+        }
         try Task.checkCancellation()
         do {
             let output = try await ProcessRunner().run(executable: binary, arguments: request.arguments,

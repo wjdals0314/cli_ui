@@ -82,6 +82,8 @@ enum RouterChecks {
     }
 
     static func run() async throws {
+        guard !RouterKey.resemblesKey("task-or-job"), RouterKey.resemblesKey(sample(1))
+        else { throw Failure.invalidAccepted }
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
@@ -104,6 +106,12 @@ enum RouterChecks {
         catch RouterKeyError.missing {}
 
         try vault.save(" " + sample(1) + "\n")
+        let snapshotReads = vault.reads
+        let changed = ClaudeClient(paths: paths, keyStore: vault, inspect: {
+            vault.reads == snapshotReads ? installed : Installation(brew: nil, claude: nil, rejected: true)
+        })
+        do { _ = try await changed.answer(request(router, "변경")); throw Failure.unexpectedAnswer }
+        catch DeckError.unsupported {}
         let reads = vault.reads
         guard vault.contains(), try await client.answer(request(native, "일반")) == "Console",
               vault.reads == reads else { throw Failure.isolation }
