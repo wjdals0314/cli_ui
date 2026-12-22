@@ -15,7 +15,7 @@ public struct ClaudeRequest: Sendable {
         id = chat.id
         provider = chat.provider
         model = chat.model
-        reasoning = chat.reasoning
+        reasoning = chat.reasoning ?? chat.provider.defaultReasoning(for: chat.model)
         self.proposesEdit = proposesEdit
         resuming = !chat.turns.isEmpty
         project = chat.project

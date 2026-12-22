@@ -294,19 +294,14 @@ struct DeckView: View {
                         .font(.caption).foregroundStyle(Palette.quiet).lineLimit(1)
                     if !state.reasoningOptions.isEmpty {
                         Menu {
-                            Button { state.selectReasoning(nil) } label: {
-                                if state.selectedReasoning == nil { Label("Default", systemImage: "checkmark") }
-                                else { Text("Default") }
-                            }
-                            Divider()
                             ForEach(state.reasoningOptions) { effort in
                                 Button { state.selectReasoning(effort) } label: {
-                                    if state.selectedReasoning == effort { Label(effort.title, systemImage: "checkmark") }
-                                    else { Text(effort.title) }
+                                    if state.selectedReasoning == effort { Label(state.reasoningTitle(effort), systemImage: "checkmark") }
+                                    else { Text(state.reasoningTitle(effort)) }
                                 }
                             }
                         } label: {
-                            Label(state.selectedReasoning?.title ?? "Default", systemImage: "brain")
+                            Label(state.selectedReasoning.map(state.reasoningTitle) ?? "Reasoning effort", systemImage: "brain")
                                 .font(.callout.weight(.medium))
                                 .padding(.vertical, 7).padding(.horizontal, 9)
                                 .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
@@ -315,7 +310,7 @@ struct DeckView: View {
                         .fixedSize()
                         .accessibilityIdentifier("composer-reasoning-effort")
                         .accessibilityLabel("Reasoning effort")
-                        .accessibilityValue(state.selectedReasoning?.title ?? "Default")
+                        .accessibilityValue(state.selectedReasoning.map(state.reasoningTitle) ?? "Reasoning effort")
                         .help(state.provider == .openAI ? "Reasoning effort"
                               : "Reasoning effort · Available levels depend on the provider and model")
                         .disabled(state.sending || state.checking || !state.canSave)

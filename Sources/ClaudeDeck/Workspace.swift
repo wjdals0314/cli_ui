@@ -104,9 +104,15 @@ final class Workspace: ObservableObject {
         return provider.reasoningOptions(for: active?.model ?? defaultModel)
     }
 
+    var defaultReasoning: OpenAIReasoning? { provider.defaultReasoning(for: active?.model ?? defaultModel) }
+
     var selectedReasoning: OpenAIReasoning? {
-        if let active { return active.reasoning }
-        return provider == .openAI ? openAIReasoning : providerDefaults[provider]
+        if let active { return active.reasoning ?? defaultReasoning }
+        return draftReasoning ?? defaultReasoning
+    }
+
+    func reasoningTitle(_ effort: OpenAIReasoning) -> String {
+        effort.title + (effort == defaultReasoning ? " (Default)" : "")
     }
 
     private var providerDefaults: [ChatProvider: OpenAIReasoning] = [:]

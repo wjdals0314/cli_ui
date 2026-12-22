@@ -222,11 +222,12 @@ enum DemoCheck {
               reopened.active?.turns.last?.text == "OpenAI 재개",
               try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == .xhigh
         else { throw Failure.provider }
-        guard reopened.selectReasoning(nil), reopened.selectedReasoning == nil,
+        guard reopened.selectReasoning(nil), reopened.selectedReasoning == .medium,
+              reopened.reasoningTitle(.medium) == "Medium (Default)",
               reopened.active?.id == savedChat.id,
               try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == nil,
               let resumedDefault = reopened.active,
-              ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == nil
+              ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == .medium
         else { throw Failure.provider }
         await reopened.deleteOpenAIKey()
         guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
@@ -285,14 +286,15 @@ enum DemoCheck {
         guard let router = state.active, router.provider == .openRouter, router.turns.last?.text == "OpenRouter 시작"
         else { throw Failure.provider }
         state.text = "초안 유지"
-        guard state.selectReasoning(nil), state.selectedReasoning == nil,
+        guard state.selectReasoning(nil), state.selectedReasoning == .high,
+              state.reasoningTitle(.high) == "High (Default)",
               state.active?.id == router.id, state.text == "초안 유지",
               let defaultRouter = state.active,
-              !ClaudeRequest(chat: defaultRouter, files: [], text: "기본값").arguments.contains("--effort")
+              Array(ClaudeRequest(chat: defaultRouter, files: [], text: "기본값").arguments.suffix(4).prefix(2)) == ["--effort", "high"]
         else { throw Failure.provider }
         let restored = workspace()
         await restored.load()
-        guard restored.provider == .openRouter, restored.active?.id == router.id, restored.selectedReasoning == nil else { throw Failure.provider }
+        guard restored.provider == .openRouter, restored.active?.id == router.id, restored.selectedReasoning == .high else { throw Failure.provider }
         restored.text = "이어서"
         try await send(restored)
         guard restored.active?.turns.last?.text == "OpenRouter 재개" else { throw Failure.provider }
@@ -341,9 +343,10 @@ enum DemoCheck {
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
         restored.switchTo(first)
-        guard restored.selectedReasoning == .high, restored.selectReasoning(nil), restored.selectedReasoning == nil,
+        guard restored.selectedReasoning == .high, restored.selectReasoning(nil), restored.selectedReasoning == .high,
+              restored.reasoningTitle(.high) == "High (Default)",
               let defaultConsole = restored.active,
-              !ClaudeRequest(chat: defaultConsole, files: [], text: "기본값").arguments.contains("--effort")
+              Array(ClaudeRequest(chat: defaultConsole, files: [], text: "기본값").arguments.suffix(4).prefix(2)) == ["--effort", "high"]
         else { throw Failure.provider }
         restored.text = "다시 Console에서"
         try await send(restored)

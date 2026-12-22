@@ -17,6 +17,11 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
         return OpenAIReasoning.allCases.filter { $0 != .none }
     }
 
+    public func defaultReasoning(for model: String) -> OpenAIReasoning? {
+        guard !reasoningOptions(for: model).isEmpty else { return nil }
+        return self == .openAI ? .medium : .high
+    }
+
     func accepts(model: String) -> Bool {
         switch self {
         case .console: return model == self.model
