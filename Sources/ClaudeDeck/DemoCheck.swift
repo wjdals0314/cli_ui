@@ -137,7 +137,12 @@ enum DemoCheck {
     }
 
     private static func checkComposer(_ host: NSView, window: NSWindow, state: Workspace) async throws {
-        guard let input = composer(in: host), input.isEditable else { throw Failure.typing }
+        guard let input = composer(in: host), input.isEditable, input.accessibilityLabel() == "Claude Code에 질문하기"
+        else { throw Failure.typing }
+        state.toggleEditing()
+        try await render(host, "edit-composer")
+        guard input.accessibilityLabel()?.contains("고칠지") == true else { throw Failure.typing }
+        state.toggleEditing()
         state.text = ""
         await Task.yield()
         try await render(host, "empty-composer")

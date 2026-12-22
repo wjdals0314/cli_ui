@@ -10,6 +10,7 @@ struct ChatInput: NSViewRepresentable {
     @Binding var text: String
     let cursor: Cursor
     let editable: Bool
+    let prompt: String
     let focusRequest: Int
     let submit: () -> Void
 
@@ -35,7 +36,6 @@ struct ChatInput: NSViewRepresentable {
         input.isHorizontallyResizable = false
         input.autoresizingMask = [.width]
         input.textContainer?.widthTracksTextView = true
-        input.setAccessibilityLabel("Claude Code에 질문하기")
         scroll.documentView = input
         input.string = text
         if let range = cursor.range, NSMaxRange(range) <= text.utf16.count {
@@ -57,6 +57,7 @@ struct ChatInput: NSViewRepresentable {
         context.coordinator.parent = self
         input.submit = submit
         input.isEditable = editable
+        input.setAccessibilityLabel(prompt)
         if input.string != text && !input.hasMarkedText() { input.string = text }
         if context.coordinator.lastFocus != focusRequest && editable {
             context.coordinator.lastFocus = focusRequest

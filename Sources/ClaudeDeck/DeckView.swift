@@ -83,6 +83,7 @@ struct DeckView: View {
                 .padding(.horizontal, 13).frame(height: 40).foregroundStyle(Palette.onOrange)
                 .background(Palette.orange, in: RoundedRectangle(cornerRadius: 10))
             }.disabled(state.checking).keyboardShortcut("n", modifiers: .command)
+                .accessibilityLabel("새 대화")
             Text("프로젝트").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
             Button { state.chooseProject() } label: {
                 HStack(spacing: 10) {
@@ -95,6 +96,8 @@ struct DeckView: View {
                 .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
             }
             .disabled(state.sending || state.demo).help(state.active?.project.url.path ?? "폴더 선택")
+            .accessibilityLabel("프로젝트 폴더 선택")
+            .accessibilityValue(state.active?.project.url.lastPathComponent ?? "선택 안 함")
             Text("최근 대화").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
             ScrollView {
                 LazyVStack(spacing: 5) {
@@ -122,6 +125,7 @@ struct DeckView: View {
                                 .padding(11).frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                             }.disabled(state.checking)
+                                .accessibilityAddTraits(chat.id == state.displayedChat?.id ? .isSelected : [])
                             Button { pendingDeletion = chat } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 12))
@@ -148,7 +152,9 @@ struct DeckView: View {
                     Image(systemName: "gearshape")
                 }.padding(.horizontal, 4).frame(height: 32).contentShape(Rectangle())
             }
-            .accessibilityLabel("설치 및 인증 설정").disabled(state.sending)
+            .accessibilityLabel("설치 및 인증 설정")
+            .accessibilityValue(state.demo ? "오프라인 예제" : state.provider.title + (state.ready ? " 준비됨" : " 설정 필요"))
+            .disabled(state.sending)
         }
         .padding(.horizontal, 16).padding(.vertical, 22).background(Palette.sidebar)
         .buttonStyle(.plain).foregroundStyle(.white)
@@ -288,6 +294,11 @@ struct DeckView: View {
         .disabled(state.sending || state.checking || !state.canSave)
     }
 
+    private var inputPrompt: String {
+        if state.editing { return "첨부한 파일을 어떻게 고칠지 알려주세요" }
+        return state.demo ? "Claude Code에 질문하기" : state.provider.title + "에 질문하기"
+    }
+
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
             if state.historyUnavailable {
@@ -321,21 +332,28 @@ struct DeckView: View {
                 Text(error).foregroundStyle(Palette.rust).font(.callout).textSelection(.enabled)
             }
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(state.files) { file in
-                    HStack {
-                        Label(file.path, systemImage: "doc.text").font(.caption.monospaced())
-                            .lineLimit(1).truncationMode(.middle).help(file.path)
-                        Spacer()
-                        Button { state.remove(file) } label: { Image(systemName: "xmark.circle.fill") }
-                            .accessibilityLabel("\(file.path) 첨부 해제").disabled(state.sendingHere)
+                if !state.files.isEmpty {
+                    VStack(spacing: 3) {
+                        ForEach(state.files) { file in
+                            HStack {
+                                Label(file.path, systemImage: "doc.text").font(.caption.monospaced())
+                                    .lineLimit(1).truncationMode(.middle).help(file.path)
+                                Spacer()
+                                Button { state.remove(file) } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .frame(width: 26, height: 24).contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("\(file.path) 첨부 해제").help("첨부 해제").disabled(state.sendingHere)
+                            }
+                        }
                     }.foregroundStyle(Palette.quiet)
                 }
                 ZStack(alignment: .topLeading) {
                     ChatInput(text: state.composerText, cursor: state.composerCursor, editable: !state.sendingHere,
-                              focusRequest: focusRequest, submit: state.send)
+                              prompt: inputPrompt, focusRequest: focusRequest, submit: state.send)
                         .id(state.active?.id.uuidString ?? state.provider.rawValue)
                     if state.text.isEmpty {
-                        Text(state.editing ? "첨부한 파일을 어떻게 고칠지 알려주세요" : "Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
+                        Text(inputPrompt).font(.system(size: 15)).foregroundStyle(Palette.quiet)
                             .padding(.top, 5).padding(.leading, 6)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
@@ -372,7 +390,7 @@ struct DeckView: View {
                                 }
                             }
                         } label: {
-                            Label(state.selectedReasoning.map(state.reasoningTitle) ?? "Reasoning effort", systemImage: "brain")
+                            Text("추론 " + (state.selectedReasoning.map(state.reasoningTitle) ?? "기본값"))
                                 .font(.callout.weight(.medium))
                                 .padding(.vertical, 7).padding(.horizontal, 9)
                                 .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 8))
@@ -380,10 +398,9 @@ struct DeckView: View {
                         .menuStyle(.borderlessButton)
                         .fixedSize()
                         .accessibilityIdentifier("composer-reasoning-effort")
-                        .accessibilityLabel("Reasoning effort")
-                        .accessibilityValue(state.selectedReasoning.map(state.reasoningTitle) ?? "Reasoning effort")
-                        .help(state.provider == .openAI ? "Reasoning effort"
-                              : "Reasoning effort · Available levels depend on the provider and model")
+                        .accessibilityLabel("추론 강도")
+                        .accessibilityValue(state.selectedReasoning.map(state.reasoningTitle) ?? "기본값")
+                        .help("추론 강도 선택 · 공급자와 모델에 따라 가능한 단계가 달라요.")
                         .disabled(state.sending || state.checking || !state.canSave)
                     }
                     Button { state.sendingHere ? state.stop() : state.send() } label: {
