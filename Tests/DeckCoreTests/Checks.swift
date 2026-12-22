@@ -11,6 +11,8 @@ struct Checks {
             }
             try await ProcessChecks.run()
             print("PASS  모의 CLI 실행, 세션 재개, 출력 제한, 오류와 취소")
+            try await RouterChecks.run()
+            print("PASS  OpenRouter 키 관리, 공급자 격리, 오류 및 잘못된 재개 차단")
             try SetupChecks.run()
             print("PASS  설치 분기, 승인 일치, 로그인 환경")
             try SessionChecks.run()

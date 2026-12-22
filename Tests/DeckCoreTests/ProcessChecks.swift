@@ -14,6 +14,7 @@ enum ProcessChecks {
         case "--overflow": FileHandle.standardOutput.write(Data(repeating: 65, count: 4_194_305))
         case "-p":
             let data = FileHandle.standardInput.readDataToEndOfFile()
+            if try RouterChecks.handleFixture(args, data) { return }
             guard let id = args.last, let uuid = UUID(uuidString: id),
                   let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let question = object["question"] as? String, question.contains("질문"),
