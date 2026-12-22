@@ -161,7 +161,6 @@ private struct OpenAISettings: View {
     @ObservedObject var state: Workspace
     @ViewState private var draft = ""
     @ViewState private var modelDraft = OpenAIModel.recommended.id
-    @ViewState private var effortDraft: OpenAIReasoning = .medium
     @ViewState private var confirmingInstall = false
     @ViewState private var confirmingDelete = false
 
@@ -208,21 +207,13 @@ private struct OpenAISettings: View {
                 Picker("모델", selection: $modelDraft) {
                     ForEach(OpenAIModel.presets) { Text($0.title).tag($0.id) }
                 }
-                Picker("추론 강도", selection: $effortDraft) {
-                    ForEach((OpenAIModel.preset(modelDraft) ?? .recommended).efforts) {
-                        Text($0.title).tag($0)
-                    }
-                }
-                Button("저장") { state.saveOpenAIModel(modelDraft, reasoning: effortDraft) }
-                    .disabled(modelDraft == state.openAIModel && effortDraft == state.openAIReasoning)
+                Button("저장") { state.saveOpenAIModel(modelDraft) }
+                    .disabled(modelDraft == state.openAIModel)
             }
-            Text("모델이나 추론 강도를 바꾸면 새 대화부터 적용돼요.")
+            Text("모델 변경은 새 대화부터 적용돼요. 추론 강도는 채팅창에서 선택할 수 있어요.")
                 .font(.caption).foregroundStyle(Palette.quiet)
         }
-        .onAppear { modelDraft = state.openAIModel; effortDraft = state.openAIReasoning }
-        .onChange(of: modelDraft) {
-            if OpenAIModel.preset(modelDraft)?.efforts.contains(effortDraft) != true { effortDraft = .medium }
-        }
+        .onAppear { modelDraft = state.openAIModel }
         .onDisappear { draft = "" }
         .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)

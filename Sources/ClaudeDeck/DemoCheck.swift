@@ -142,10 +142,11 @@ enum DemoCheck {
         let saved = await state.connectOpenAI(openAIKey)
         guard !wrongAccepted, saved, !state.ready, state.hasOpenAIKey, !state.liteLLMInstalled,
               !routerKeys.contains(), try openAIKeys.read() == openAIKey,
-              !state.saveOpenAIModel(routerKey, reasoning: .medium),
-              !state.saveOpenAIModel("gpt-6.3-astra", reasoning: .none),
-              state.saveOpenAIModel("gpt-6.1-terra", reasoning: .none),
-              state.saveOpenAIModel("gpt-6.3-astra", reasoning: .max)
+              !state.saveOpenAIModel(routerKey),
+              state.saveOpenAIModel("gpt-6.3-astra"),
+              !state.selectReasoning(.none),
+              state.selectReasoning(.max),
+              state.selectedReasoning.title == "Max"
         else { throw Failure.provider }
         let host = NSHostingView(rootView: SetupView(state: state))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
@@ -173,7 +174,20 @@ enum DemoCheck {
         let reopened = workspace()
         await reopened.load()
         guard reopened.ready, reopened.active?.id == savedChat.id,
-              reopened.modelLabel == "gpt-6.3-astra", reopened.openAIReasoning == .max else { throw Failure.provider }
+              reopened.modelLabel == "gpt-6.3-astra", reopened.selectedReasoning == .max else { throw Failure.provider }
+        reopened.text = "이어서"
+        guard reopened.selectReasoning(.xhigh), reopened.selectedReasoning.title == "XHigh",
+              reopened.active?.id == savedChat.id, reopened.active?.turns.count == savedChat.turns.count,
+              reopened.text == "이어서" else { throw Failure.provider }
+        let composer = NSHostingView(rootView: DeckView(state: reopened))
+        window.contentView = composer
+        window.setContentSize(NSSize(width: 900, height: 610))
+        try await render(composer, "openai-effort-composer")
+        try await send(reopened)
+        guard reopened.active?.id == savedChat.id,
+              reopened.active?.turns.last?.text == "OpenAI 재개",
+              try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == .xhigh
+        else { throw Failure.provider }
         await reopened.deleteOpenAIKey()
         guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
         else { throw Failure.provider }

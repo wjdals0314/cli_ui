@@ -149,8 +149,7 @@ struct DeckView: View {
             if !state.demo {
                 Button { state.setup = true } label: {
                     HStack(spacing: 5) {
-                        Text(state.provider.title + " · " + state.modelLabel
-                             + (state.active?.reasoning.map { " · " + $0.title } ?? ""))
+                        Text(state.provider.title + " · " + state.modelLabel)
                         Image(systemName: "chevron.down").font(.caption2)
                     }.fixedSize()
                 }.buttonStyle(.plain).font(.callout).disabled(state.sending)
@@ -279,6 +278,27 @@ struct DeckView: View {
                     Spacer()
                     Text(state.sending ? "중지" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
                         .font(.caption).foregroundStyle(Palette.quiet)
+                    if let preset = state.activeOpenAIPreset {
+                        Menu {
+                            Picker("Reasoning effort", selection: Binding(get: { state.selectedReasoning },
+                                                                          set: { _ = state.selectReasoning($0) })) {
+                                ForEach(preset.efforts) { Text($0.title).tag($0) }
+                            }
+                            .pickerStyle(.inline)
+                        } label: {
+                            Label(state.selectedReasoning.title, systemImage: "brain")
+                                .font(.callout.weight(.medium))
+                                .padding(.vertical, 7).padding(.horizontal, 9)
+                                .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
+                        }
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .accessibilityIdentifier("composer-reasoning-effort")
+                        .accessibilityLabel("Reasoning effort")
+                        .accessibilityValue(state.selectedReasoning.title)
+                        .help("Reasoning effort")
+                        .disabled(state.sending || state.checking || !state.canSave)
+                    }
                     Button { state.sending ? state.stop() : state.send() } label: {
                         Image(systemName: state.sending ? "stop.fill" : "arrow.up")
                             .font(.headline.bold()).frame(width: 36, height: 36)

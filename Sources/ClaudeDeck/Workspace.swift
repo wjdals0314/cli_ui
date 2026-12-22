@@ -84,17 +84,49 @@ final class Workspace: ObservableObject {
     }
 
     @discardableResult
-    func saveOpenAIModel(_ id: String, reasoning: OpenAIReasoning) -> Bool {
-        guard !demo, !sending, !checking, provider == .openAI,
-              let model = OpenAIModel.preset(id), model.efforts.contains(reasoning) else { return false }
-        let changed = active.map { $0.model != id || $0.reasoning != reasoning } ?? false
+    func saveOpenAIModel(_ id: String) -> Bool {
+        guard !demo, !sending, !checking, provider == .openAI, let model = OpenAIModel.preset(id)
+        else { return false }
+        let changed = active.map { $0.model != id } ?? false
         openAIModel = id
-        openAIReasoning = reasoning
+        if !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(.medium) }
         preferences?.set(id, forKey: Self.openAIModelPreference)
-        preferences?.set(reasoning.rawValue, forKey: Self.openAIReasoningPreference)
         modelInfo = nil
         if changed { resetDraft() }
-        setupMessage = "새 대화에 사용할 모델과 추론 강도를 저장했어요."
+        setupMessage = "새 대화에 사용할 모델을 저장했어요."
+        return true
+    }
+
+    var activeOpenAIPreset: OpenAIModel? {
+        guard !demo, provider == .openAI else { return nil }
+        return OpenAIModel.preset(active?.model ?? openAIModel)
+    }
+
+    var selectedReasoning: OpenAIReasoning {
+        if let active { return active.reasoning ?? .medium }
+        return openAIReasoning
+    }
+
+    private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning) {
+        openAIReasoning = value
+        preferences?.set(value.rawValue, forKey: Self.openAIReasoningPreference)
+    }
+
+    @discardableResult
+    func selectReasoning(_ value: OpenAIReasoning) -> Bool {
+        guard !sending, !checking, task == nil, canSave, activeOpenAIPreset?.efforts.contains(value) == true
+        else { return false }
+        guard var chat = active else { setDefaultOpenAIReasoning(value); return true }
+        guard chat.reasoning != value else { return true }
+        guard chat.setReasoning(value) else { return false }
+        if let index = chats.firstIndex(where: { $0.id == chat.id }) {
+            var updated = chats
+            updated[index] = chat
+            do { try archive.save(updated) }
+            catch { notice = DeckError.archive.localizedDescription; return false }
+            chats = updated
+        }
+        active = chat // Keep the exact session UUID, current draft and selected attachments.
         return true
     }
 
@@ -276,8 +308,7 @@ final class Workspace: ObservableObject {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = defaultModel
-        if active?.turns.isEmpty == true && active?.project == project && active?.model == model
-            && (provider != .openAI || active?.reasoning == openAIReasoning) { return }
+        if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
         let firstDraft = active == nil ? text : nil
         switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning))
         if let firstDraft, active?.project == project { text = firstDraft }

@@ -27,12 +27,12 @@ public enum OpenAIReasoning: String, Codable, CaseIterable, Identifiable, Sendab
     public var id: String { rawValue }
     public var title: String {
         switch self {
-        case .none: return "끄기"
-        case .low: return "낮음"
-        case .medium: return "보통"
-        case .high: return "높음"
-        case .xhigh: return "매우 높음"
-        case .max: return "최대"
+        case .none: return "Off"
+        case .low: return "Low"
+        case .medium: return "Medium"
+        case .high: return "High"
+        case .xhigh: return "XHigh"
+        case .max: return "Max"
         }
     }
 }
@@ -89,7 +89,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
     public let project: ProjectFolder
     public let provider: ChatProvider
     public let model: String
-    public let reasoning: OpenAIReasoning?
+    public private(set) var reasoning: OpenAIReasoning?
     public private(set) var turns: [Turn] = []
     public private(set) var updated = Date()
     public var title: String {
@@ -136,6 +136,13 @@ public struct Conversation: Codable, Identifiable, Sendable {
             guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(reasoning) == true
             else { throw DeckError.archive }
         }
+    }
+
+    @discardableResult
+    public mutating func setReasoning(_ value: OpenAIReasoning) -> Bool {
+        guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(value) == true else { return false }
+        reasoning = value
+        return true
     }
 
     public mutating func record(_ turn: Turn) {
