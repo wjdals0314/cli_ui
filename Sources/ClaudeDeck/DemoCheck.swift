@@ -452,6 +452,24 @@ enum DemoCheck {
         guard state.text == "OpenRouter 미전송 초안", state.files.count == 1, state.editing,
               state.active?.id == router.id, state.sessionNotice == nil else { throw Failure.isolation }
         state.selectProvider(.openAI)
+        guard let draft = state.active else { throw Failure.conversation }
+        state.text = "프로젝트 초안"
+        try state.attach([file])
+        state.start()
+        guard let next = state.active, next.id != draft.id, state.text.isEmpty, state.files.isEmpty,
+              state.unsent.map(\.id) == [draft.id] else { throw Failure.conversation }
+        state.start()
+        guard state.active?.id == next.id else { throw Failure.conversation }
+        state.text = "두 번째 프로젝트 초안"
+        state.selectProvider(.openRouter)
+        guard state.unsent.isEmpty, state.text.isEmpty, state.files.isEmpty else { throw Failure.isolation }
+        state.selectProvider(.openAI)
+        guard state.text.isEmpty, state.files.isEmpty, state.unsent.map(\.id) == [next.id, draft.id],
+              state.sidebarTitle(next) != state.sidebarTitle(draft), state.deletionNotice(next).contains("복구")
+        else { throw Failure.conversation }
+        state.switchTo(draft)
+        guard state.text == "프로젝트 초안", state.files.count == 1, state.deleteChat(next.id),
+              state.unsent.isEmpty, state.active?.id == draft.id else { throw Failure.deletion }
     }
 
     private static func checkProviders(_ paths: DeckPaths) async throws {

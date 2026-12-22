@@ -138,7 +138,7 @@ private struct RouterSettings: View {
                     if state.saveRouterModel(modelDraft) { modelDraft = state.routerModel.id }
                 }.disabled(modelDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
-            Text("모델을 바꾸면 새 대화가 열리고 작성 중인 질문과 첨부가 비워져요. 일부 모델은 Claude Code와 호환되지 않을 수 있어요.")
+            Text("모델을 바꾸면 새 대화가 열려요. 기존 초안과 첨부는 원래 대화에 남아요. 일부 모델은 Claude Code와 호환되지 않을 수 있어요.")
                 .font(.caption).foregroundStyle(Palette.quiet)
         }
         .onAppear { modelDraft = state.routerModel.id }

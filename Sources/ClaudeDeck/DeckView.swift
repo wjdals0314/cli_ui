@@ -57,9 +57,7 @@ struct DeckView: View {
             Button("취소", role: .cancel) {}
             Button("삭제", role: .destructive) { state.deleteChat(chat.id) }
         } message: { chat in
-            Text(verbatim: "‘" + chat.title + "’의 앱 기록을 삭제합니다. CLI 자체 기록은 그대로 남습니다."
-                 + (state.displayedChat?.id == chat.id && (!state.text.isEmpty || !state.files.isEmpty)
-                    ? " 작성 중인 내용과 첨부 선택도 비워집니다." : ""))
+            Text(verbatim: state.deletionNotice(chat))
         }
         .onChange(of: state.active?.id) {
             if !state.setup { focusRequest += 1 }
@@ -109,7 +107,7 @@ struct DeckView: View {
                         HStack(spacing: 0) {
                             Button { state.switchTo(chat) } label: {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(verbatim: chat.turns.isEmpty ? "작성 중인 초안" : chat.title).lineLimit(1).font(.body.weight(.medium))
+                                    Text(verbatim: state.sidebarTitle(chat)).lineLimit(1).font(.body.weight(.medium))
                                     if chat.id == state.sendingID {
                                         Label("응답 중", systemImage: "ellipsis.circle").font(.caption).foregroundStyle(Palette.orange)
                                     } else if !state.demo {
@@ -131,7 +129,7 @@ struct DeckView: View {
                                     .frame(width: 32, height: 36)
                                     .contentShape(Rectangle())
                             }
-                            .accessibilityLabel(Text(verbatim: chat.title + " 삭제"))
+                            .accessibilityLabel(Text(verbatim: state.sidebarTitle(chat) + " 삭제"))
                             .help("대화 삭제")
                             .disabled(!state.canDeleteChat)
                             .padding(.trailing, 4)
@@ -190,7 +188,8 @@ struct DeckView: View {
                     .background(Palette.orange.opacity(0.27), in: RoundedRectangle(cornerRadius: 18))
                 Text(state.active == nil ? "어떤 프로젝트를 살펴볼까요?" : "코드에서 궁금한 점을 물어보세요")
                     .font(.system(size: 27, weight: .bold))
-                Text("직접 첨부한 코드만 읽고, 파일을 바꾸거나 명령을 실행하지 않아요.")
+                Text(state.editing ? "파일 한 개를 첨부하세요. 수정안을 검토하고 승인하면 파일에 적용합니다."
+                     : "직접 첨부한 코드만 읽고, 파일을 바꾸거나 명령을 실행하지 않아요.")
                     .foregroundStyle(Palette.quiet)
                 if state.active == nil {
                     Button { state.chooseProject() } label: {
@@ -198,14 +197,15 @@ struct DeckView: View {
                             .padding(.horizontal, 18).frame(height: 39)
                             .foregroundStyle(Palette.canvas).background(Palette.ink, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
-                } else {
+                } else if state.text.isEmpty && !state.editing {
                     HStack {
                         ForEach(["함수 동작 설명", "버그 원인 분석", "테스트 케이스 제안"], id: \.self) { ask in
                             Button {
+                                if state.files.isEmpty { state.chooseFiles() }
+                                guard !state.files.isEmpty, state.text.isEmpty else { return }
                                 state.text = ["함수 동작 설명": "이 함수가 어떻게 동작하는지 설명해 줘.",
                                               "버그 원인 분석": "이 코드에서 버그가 생길 만한 부분과 원인을 찾아 줘."][ask]
                                     ?? "이 코드에 필요한 테스트 케이스를 제안해 줘."
-                                if state.files.isEmpty { state.chooseFiles() }
                                 focusRequest += 1
                             } label: {
                                 Text(ask).padding(.horizontal, 12).frame(height: 33)

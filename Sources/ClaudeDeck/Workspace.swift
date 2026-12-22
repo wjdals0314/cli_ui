@@ -16,6 +16,21 @@ final class Workspace: ObservableObject {
     var unsent: [Conversation] {
         parked.filter { $0.provider == provider && drafts[$0.id]?.preview == nil }
     }
+    private var draftNumber = 0
+    func sidebarTitle(_ chat: Conversation) -> String {
+        guard chat.turns.isEmpty, let number = drafts[chat.id]?.number else { return chat.title }
+        return "작성 중인 초안 \(number)"
+    }
+
+    func deletionNotice(_ chat: Conversation) -> String {
+        if chat.turns.isEmpty { return "‘\(sidebarTitle(chat))’의 입력 내용과 첨부 선택을 지웁니다. 복구할 수 없어요." }
+        let hasDraft = drafts.contains { id, value in
+            (id == chat.id || value.preview?.id == chat.id) &&
+                (!value.text.isEmpty || !value.files.isEmpty || value.pendingEdit != nil)
+        }
+        return "‘\(chat.title)’의 앱 기록을 삭제합니다. CLI 자체 기록은 그대로 남습니다."
+            + (hasDraft ? " 연결된 초안과 첨부 선택, 미승인 수정안도 지워집니다." : "")
+    }
     // Only active can be submitted. History from another provider is for display only.
     @Published private(set) var active: Conversation?
     var displayedChat: Conversation? { draft.preview ?? active }
@@ -26,6 +41,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var installation: Installation?
     private struct Draft {
         let cursor = ChatInput.Cursor()
+        var number: Int?
         var preview: Conversation?
         var previousProvider: ChatProvider?
         var files: [Attachment] = []
@@ -231,7 +247,7 @@ final class Workspace: ObservableObject {
         routerModel = model
         modelInfo = nil
         preferences?.set(model.id, forKey: Self.routerModelPreference)
-        if startsNewChat { resetDraft() }
+        if startsNewChat { resetDraft(keepUnsent: true) }
         setupMessage = startsNewChat ? "모델을 저장하고 새 대화를 열었어요. 이전 대화는 원래 모델로 유지됩니다." : "새 대화에 사용할 모델을 저장했어요."
         return true
     }
@@ -333,10 +349,12 @@ final class Workspace: ObservableObject {
         plan = nil
         setupMessage = nil
         let previous = provider
+        parkDraft()
         provider = value
         preferences?.set(value.rawValue, forKey: Self.providerPreference)
-        resetDraft()
+        active = active.map { newSession($0.project) }
         draft.previousProvider = previous
+        rememberSelection()
         refreshProviderStatus()
     }
 
@@ -345,8 +363,9 @@ final class Workspace: ObservableObject {
                      openAIModel: openAIModel, reasoning: draftReasoning)
     }
 
-    private func resetDraft() {
-        if active?.turns.isEmpty != false { drafts[active?.id] = nil }
+    private func resetDraft(keepUnsent: Bool = false) {
+        if keepUnsent { parkDraft() }
+        else if active?.turns.isEmpty != false { drafts[active?.id] = nil }
         active = active.map { newSession($0.project) }
         rememberSelection()
     }
@@ -402,7 +421,8 @@ final class Workspace: ObservableObject {
         guard !checking else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = defaultModel
-        if draft.preview == nil && active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
+        if draft.preview == nil && active?.turns.isEmpty == true && active?.project == project &&
+            active?.model == model && text.isEmpty && files.isEmpty && !editing { return }
         let firstDraft = active == nil ? text : nil
         switchTo(newSession(project))
         if let firstDraft, active?.project == project { text = firstDraft }
@@ -412,13 +432,21 @@ final class Workspace: ObservableObject {
         guard !checking, displayedChat?.id != selection.id else { return }
         let chat = chats.first { $0.id == selection.id } ?? selection
         guard chat.provider == provider || (!demo && !chat.turns.isEmpty) else { return }
+        parkDraft()
+        openChat(chat)
+        rememberSelection()
+    }
+
+    private func parkDraft() {
         if let active, active.turns.isEmpty, !text.isEmpty || !files.isEmpty || editing || active.reasoning != draftReasoning {
+            if draft.number == nil {
+                draftNumber += 1
+                draft.number = draftNumber
+            }
             parked.insert(active, at: 0)
         } else if active?.turns.isEmpty != false {
             drafts[active?.id] = nil
         }
-        openChat(chat)
-        rememberSelection()
     }
 
     private func openChat(_ chat: Conversation) {
