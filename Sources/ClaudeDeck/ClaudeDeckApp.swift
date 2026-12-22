@@ -5,6 +5,22 @@ import DeckCore
 typealias ViewState<Value> = SwiftUI.State<Value>
 
 @main
+enum Entry {
+    @MainActor static func main() async {
+        if CommandLine.arguments.contains("--check-demo") {
+            do {
+                try await DemoCheck.run()
+                print("PASS  ClaudeDeck 예제 전송, 새 대화, 저장·복원, 재개, 화면 렌더링")
+            } catch {
+                print("FAIL  예제 검사 실패", error)
+                exit(1)
+            }
+        } else {
+            ClaudeDeckApp.main()
+        }
+    }
+}
+
 struct ClaudeDeckApp: App {
     @NSApplicationDelegateAdaptor(DeckDelegate.self) private var delegate
     @StateObject private var workspace: Workspace
