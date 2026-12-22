@@ -1,0 +1,97 @@
+import Foundation
+import DeckCore
+
+enum SessionChecks {
+    private struct Failure: Error, CustomStringConvertible {
+        let description: String
+    }
+
+    private static func check(_ ok: Bool, _ label: String) throws {
+        guard ok else { throw Failure(description: label) }
+    }
+
+    private static func deny<T>(_ operation: @autoclosure () throws -> T, _ label: String) throws {
+        do { _ = try operation() } catch { return }
+        throw Failure(description: label)
+    }
+
+    static func run() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.resolvingSymlinksInPath().appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: tmp) }
+        let project = try ProjectFolder(url: tmp)
+        let file = tmp.appendingPathComponent("Demo.swift")
+        let source = "// @other.md\n// !do-not-run\nlet text = \"example\"\n"
+        try Data(source.utf8).write(to: file)
+        let selected = try project.select([file])
+        var first = Conversation(project: project)
+        var second = Conversation(project: project)
+        let question = "--resume fake\n!example\n@private.txt \"따옴표\" \\"
+        let request = ClaudeRequest(chat: first, files: selected, text: question)
+        let args = request.arguments
+        func option(_ name: String) -> String? {
+            guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+            return args[i + 1]
+        }
+        try check(option("--session-id") == first.id.uuidString.lowercased() && !args.contains("--resume"), "새 세션 ID")
+        try check(["--safe-mode", "--restricted", "--strict-mcp-config", "--disable-slash-commands"].allSatisfy(args.contains)
+                  && option("--tools") == "" && option("--permission-mode") == "dontAsk"
+                  && option("--setting-sources") == "" && option("--mcp-config") == #"{"mcpServers":{}}"#
+                  && option("--settings")?.contains(#""disableAllHooks":true"#) == true, "확장과 도구 차단")
+        let joined = args.joined(separator: " ")
+        for value in [tmp.path, "Demo.swift", "private.txt", "do-not-run", ".claude/", "settings.json"] {
+            try check(!joined.contains(value), "인자에 경로나 사용자 입력 노출")
+        }
+        for prompt in [question, "!example", "@private.txt", "/run"] {
+            let input = try ClaudeRequest(chat: first, files: selected, text: prompt).payload()
+            guard input.first == 123, !input.contains(64), !input.contains(10),
+                  let object = try JSONSerialization.jsonObject(with: input) as? [String: Any],
+                  object["question"] as? String == prompt,
+                  let files = object["files"] as? [[String: String]],
+                  files == [["path": "Demo.swift", "source": source]] else { throw Failure(description: "표준 입력 JSON 격리") }
+        }
+        try Data("changed".utf8).write(to: file)
+        try deny(request.payload(), "변경된 첨부 전송 차단")
+
+        let success: [String: Any] = ["type": "result", "subtype": "success", "session_id": first.id.uuidString,
+                                      "is_error": false, "result": "답변"]
+        let answer = try request.response(JSONSerialization.data(withJSONObject: success))
+        try check(answer == "답변", "응답 추출")
+        let invalid: [[String: Any]] = [["session_id": second.id.uuidString], ["is_error": true],
+                                        ["subtype": "error"], ["result": "   "], ["result": 1]]
+        for override in invalid {
+            let data = try JSONSerialization.data(withJSONObject: success.merging(override) { _, new in new })
+            try deny(request.response(data), "세션 불일치 및 실패 응답 차단")
+        }
+        var missing = success
+        missing.removeValue(forKey: "result")
+        try deny(request.response(JSONSerialization.data(withJSONObject: missing)), "본문 누락")
+        try deny(request.response(Data("invalid".utf8)), "비정상 출력")
+
+        first.record(Turn(.user, text: question, files: ["Demo.swift"]))
+        first.record(Turn(.assistant, text: answer))
+        second.record(Turn(.user, text: "두 번째 대화"))
+        let paths = DeckPaths(root: tmp.appendingPathComponent("Archive"))
+        let history = History(paths: paths)
+        try history.save([first, second])
+        let loaded = try History(paths: paths).load()
+        try check(first.id != second.id && Set(loaded.map(\.id)) == [first.id, second.id], "같은 프로젝트의 채팅 분리")
+        for chat in loaded {
+            let next = ClaudeRequest(chat: chat, files: [], text: "이어서")
+            let flags = next.arguments
+            guard let i = flags.firstIndex(of: "--resume"), i + 1 < flags.count,
+                  flags[i + 1] == chat.id.uuidString.lowercased(),
+                  !flags.contains("--session-id"), !flags.contains("--continue"), !flags.contains("-c")
+            else { throw Failure(description: "특정 세션만 재개") }
+            try check(chat.interrupted == (chat.id == second.id), "중단된 대화 복원")
+        }
+        let archive = paths.root.appendingPathComponent("conversations.json")
+        let mode = try fm.attributesOfItem(atPath: archive.path)[.posixPermissions] as? NSNumber
+        try check(mode?.intValue == 0o600, "기록 권한")
+        let bad = Data("broken".utf8)
+        try bad.write(to: archive)
+        try deny(history.load(), "손상된 기록")
+        try check(try Data(contentsOf: archive) == bad, "손상된 기록 보존")
+    }
+}

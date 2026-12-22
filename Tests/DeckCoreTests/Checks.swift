@@ -7,6 +7,8 @@ struct Checks {
         do {
             try SetupChecks.run()
             print("PASS  설치 분기, 승인 일치, 로그인 환경")
+            try SessionChecks.run()
+            print("PASS  응답 검증, 저장 및 UUID 세션 재개")
             try SelectionChecks.run()
             print("PASS  프로젝트 경계와 첨부 파일 재검증")
         } catch {
