@@ -14,6 +14,7 @@ enum DemoCheck {
         defer { try? fm.removeItem(at: paths.root) }
         try await checkSetup(paths)
         try await checkProviders(DeckPaths(root: try paths.directory("MockProviders")))
+        try await checkOpenAI(DeckPaths(root: try paths.directory("MockOpenAI")))
         let state = Workspace(paths: paths, demo: true)
         await state.load()
         guard let first = state.active, state.files.count == 1 else { throw Failure.conversation }
@@ -92,6 +93,8 @@ enum DemoCheck {
     private final class MockKeys: RouterKeyStore, @unchecked Sendable {
         private let lock = NSLock()
         private var saved: String?
+        let openAI: Bool
+        init(openAI: Bool = false) { self.openAI = openAI }
         func contains() -> Bool { lock.withLock { saved != nil } }
         func read() throws -> String {
             try lock.withLock {
@@ -100,7 +103,7 @@ enum DemoCheck {
             }
         }
         func save(_ token: String) throws {
-            let valid = try RouterKey.validated(token)
+            let valid = try openAI ? OpenAIKey.validated(token) : RouterKey.validated(token)
             lock.withLock { saved = valid }
         }
         func delete() { lock.withLock { saved = nil } }
@@ -118,6 +121,59 @@ enum DemoCheck {
             guard request.files.isEmpty else { throw Failure.provider }
             return request.provider.title + (request.resuming ? " 재개" : " 시작")
         }
+    }
+
+    private static func checkOpenAI(_ paths: DeckPaths) async throws {
+        let routerKeys = MockKeys(), openAIKeys = MockKeys(openAI: true)
+        let prefs = MockPreferences()
+        let installed = Installation(brew: URL(fileURLWithPath: "/opt/homebrew/bin/brew"),
+                                     claude: URL(fileURLWithPath: "/Example/bin/mock-claude"))
+        func workspace() -> Workspace {
+            Workspace(paths: paths, preferences: prefs, keys: routerKeys, openAIKeys: openAIKeys,
+                      responder: MockClient(), detectInstallation: { installed })
+        }
+        let state = workspace()
+        await state.load()
+        state.start(try ProjectFolder(url: try paths.directory("Sample")))
+        state.selectProvider(.openAI)
+        let openAIKey = ["sk", "proj", UUID().uuidString].joined(separator: "-")
+        let routerKey = ["sk", "or", UUID().uuidString].joined(separator: "-")
+        let wrongAccepted = await state.connectOpenAI(routerKey)
+        let saved = await state.connectOpenAI(openAIKey)
+        guard !wrongAccepted, saved, !state.ready, state.hasOpenAIKey, !state.liteLLMInstalled,
+              !routerKeys.contains(), try openAIKeys.read() == openAIKey,
+              !state.saveOpenAIModel(routerKey), state.saveOpenAIModel("gpt-5-mini-2025-08-07")
+        else { throw Failure.provider }
+        let host = NSHostingView(rootView: SetupView(state: state))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        try await render(host, "openai-first-run", minimum: (550, 355))
+        // A disposable installation marker exercises readiness, not the user's installed gateway.
+        let installedRoot = try paths.directory("LiteLLM-" + LiteLLMRuntime.version)
+        let bin = installedRoot.appendingPathComponent("venv/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for name in ["python", "litellm"] {
+            let file = bin.appendingPathComponent(name)
+            try Data().write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        try Data().write(to: installedRoot.appendingPathComponent("ready"))
+        await state.refresh()
+        guard state.ready else { throw Failure.provider }
+        state.text = "OpenAI 테스트"
+        try await send(state)
+        guard let savedChat = state.active, savedChat.provider == .openAI,
+              savedChat.model == "gpt-5-mini-2025-08-07", savedChat.turns.last?.text == "OpenAI 시작"
+        else { throw Failure.provider }
+        let reopened = workspace()
+        await reopened.load()
+        guard reopened.ready, reopened.active?.id == savedChat.id,
+              reopened.modelLabel == "gpt-5-mini-2025-08-07" else { throw Failure.provider }
+        await reopened.deleteOpenAIKey()
+        guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
+        else { throw Failure.provider }
     }
 
     private static func checkProviders(_ paths: DeckPaths) async throws {

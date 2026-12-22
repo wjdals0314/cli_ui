@@ -20,6 +20,9 @@ final class Workspace: ObservableObject {
     @Published private(set) var canSave = true
     @Published private(set) var provider: ChatProvider = .console
     @Published private(set) var hasRouterKey = false
+    @Published private(set) var hasOpenAIKey = false
+    @Published private(set) var liteLLMInstalled = false
+    @Published private(set) var openAIModel = ChatProvider.openAI.model
     @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
@@ -33,31 +36,66 @@ final class Workspace: ObservableObject {
     private let archive: History
     private let detectInstallation: @Sendable () -> Installation
     private let keys: any RouterKeyStore
+    private let openAIKeys: any RouterKeyStore
     private let preferences: (any ChatPreferences)?
     private static let providerPreference = "ClaudeDeck.selectedProvider"
     private static let routerModelPreference = "ClaudeDeck.openRouterModel"
+    private static let openAIModelPreference = "ClaudeDeck.openAIModel"
     private static let chatPreference = "ClaudeDeck.selectedConversation"
     private var task: Task<Void, Never>?
     private var loaded = false
 
     init(paths: DeckPaths, demo: Bool = false, preferences: (any ChatPreferences)? = nil,
-         keys: any RouterKeyStore = KeychainRouterKeyStore(), responder: (any Responding)? = nil,
+         keys: any RouterKeyStore = KeychainRouterKeyStore(),
+         openAIKeys: any RouterKeyStore = KeychainRouterKeyStore(openAI: true),
+         responder: (any Responding)? = nil,
          detectInstallation: @escaping @Sendable () -> Installation = { Installation.inspect() }) {
         self.paths = paths
         self.demo = demo
         self.detectInstallation = detectInstallation
         self.keys = keys
+        self.openAIKeys = openAIKeys
         self.preferences = demo ? nil : preferences
         self.archive = History(paths: paths)
         if demo { self.client = ExampleClient() }
-        else { self.client = responder ?? ClaudeClient(paths: paths, keyStore: keys) }
+        else { self.client = responder ?? ClaudeClient(paths: paths, keyStore: keys, openAIStore: openAIKeys) }
     }
 
     var cliReady: Bool { (try? installation?.executable()) != nil }
-    var ready: Bool { demo || (cliReady && (provider == .console || hasRouterKey)) }
+    var ready: Bool {
+        demo || (cliReady && (provider == .console || (provider == .openRouter && hasRouterKey)
+                              || (provider == .openAI && hasOpenAIKey && liteLLMInstalled)))
+    }
+
+    var openAIInstallAvailable: Bool { cliReady && (installation?.brew != nil || LiteLLMRuntime(paths: paths).hasLocalPython) }
 
     var modelLabel: String {
-        provider == .console ? "CLI 기본 모델" : (active?.model ?? routerModel.id)
+        provider == .console ? "CLI 기본 모델" : (active?.model ?? defaultModel)
+    }
+
+    private var defaultModel: String {
+        switch provider {
+        case .console: return provider.model
+        case .openRouter: return routerModel.id
+        case .openAI: return openAIModel
+        }
+    }
+
+    @discardableResult
+    func saveOpenAIModel(_ value: String) -> Bool {
+        guard !demo, !sending, !checking, provider == .openAI else { return false }
+        let model = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard OpenAIKey.acceptsModel(model) else {
+            setupMessage = "OpenAI 모델 ID를 확인해 주세요. 예: gpt-5-mini"
+            return false
+        }
+        let changed = active.map { $0.model != model } ?? false
+        openAIModel = model
+        preferences?.set(model, forKey: Self.openAIModelPreference)
+        modelInfo = nil
+        if changed { resetDraft() }
+        setupMessage = "새 대화에 사용할 OpenAI 모델을 저장했어요."
+        return true
     }
 
     @discardableResult
@@ -79,6 +117,9 @@ final class Workspace: ObservableObject {
     func load() async {
         guard !loaded else { return }
         loaded = true
+        if let model = preferences?.string(forKey: Self.openAIModelPreference), OpenAIKey.acceptsModel(model) {
+            openAIModel = model
+        }
         routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel
         do {
             chats = try archive.load()
@@ -102,17 +143,63 @@ final class Workspace: ObservableObject {
         guard !demo, !checking else { return }
         checking = true
         installation = await Task.detached(priority: .userInitiated, operation: detectInstallation).value
-        refreshRouterStatus()
+        refreshProviderStatus()
         checking = false
     }
 
-    private func refreshRouterStatus() {
-        guard !demo, provider == .openRouter else { return }
-        do { hasRouterKey = try keys.contains() }
-        catch {
-            hasRouterKey = false
-            setupMessage = RouterKeyError.unavailable.localizedDescription
+    private func refreshProviderStatus() {
+        guard !demo else { return }
+        switch provider {
+        case .console: break
+        case .openRouter:
+            do { hasRouterKey = try keys.contains() }
+            catch { hasRouterKey = false; setupMessage = RouterKeyError.unavailable.localizedDescription }
+        case .openAI:
+            liteLLMInstalled = LiteLLMRuntime(paths: paths).installed
+            do { hasOpenAIKey = try openAIKeys.contains() }
+            catch { hasOpenAIKey = false; setupMessage = RouterKeyError.unavailable.localizedDescription }
         }
+    }
+
+    func installLiteLLM() async {
+        guard !demo, !sending, !checking, provider == .openAI, let installation else { return }
+        checking = true
+        setupMessage = "LiteLLM을 이 앱 전용 폴더에 설치하고 있어요. 잠시 걸릴 수 있습니다."
+        defer { refreshProviderStatus(); checking = false }
+        do {
+            try await LiteLLMRuntime(paths: paths).install(using: installation)
+            setupMessage = "LiteLLM 설치를 완료했어요."
+        } catch let error as DeckError {
+            setupMessage = error.localizedDescription
+        } catch {
+            setupMessage = DeckError.liteLLMInstall.localizedDescription
+        }
+    }
+
+    func connectOpenAI(_ value: String) async -> Bool {
+        guard !demo, !sending, !checking, provider == .openAI, !value.isEmpty else { return false }
+        do {
+            let token = try OpenAIKey.validated(value)
+            try openAIKeys.save(token)
+            if hasOpenAIKey || active?.turns.isEmpty == false { resetDraft() }
+            hasOpenAIKey = true
+            setupMessage = liteLLMInstalled ? "OpenAI 키를 저장했어요. 첫 전송에서 연결을 확인합니다."
+                : "OpenAI 키를 저장했어요. LiteLLM을 한 번 설치해 주세요."
+            return true
+        } catch {
+            setupMessage = (error as? RouterKeyError ?? .unavailable).localizedDescription
+            return false
+        }
+    }
+
+    func deleteOpenAIKey() async {
+        guard !demo, !sending, !checking, provider == .openAI else { return }
+        do {
+            try openAIKeys.delete()
+            hasOpenAIKey = false
+            resetDraft()
+            setupMessage = "이 앱의 OpenAI 키를 삭제했어요."
+        } catch { setupMessage = RouterKeyError.unavailable.localizedDescription }
     }
 
     func selectProvider(_ value: ChatProvider) {
@@ -121,11 +208,11 @@ final class Workspace: ObservableObject {
         setupMessage = nil
         provider = value
         resetDraft()
-        refreshRouterStatus()
+        refreshProviderStatus()
     }
 
     private func resetDraft() {
-        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel) }
+        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel) }
         modelInfo = nil
         rememberSelection()
         files = []
@@ -184,10 +271,10 @@ final class Workspace: ObservableObject {
     func start(_ project: ProjectFolder? = nil) {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
-        let model = provider == .openRouter ? routerModel.id : provider.model
+        let model = defaultModel
         if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
         let firstDraft = active == nil ? text : nil
-        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel))
+        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel))
         if let firstDraft, active?.project == project { text = firstDraft }
     }
 
@@ -197,7 +284,7 @@ final class Workspace: ObservableObject {
             guard !demo else { return }
             provider = chat.provider
             setupMessage = nil
-            refreshRouterStatus()
+            refreshProviderStatus()
         }
         active = chat
         modelInfo = nil
@@ -255,7 +342,7 @@ final class Workspace: ObservableObject {
     }
 
     var canAnswerModelLocally: Bool {
-        !demo && provider == .openRouter && files.isEmpty
+        !demo && provider != .console && files.isEmpty
             && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
     }
 
@@ -265,12 +352,12 @@ final class Workspace: ObservableObject {
         guard !input.isEmpty else { return }
         if canAnswerModelLocally {
             // A local settings lookup is not a CLI turn and must not mark a new session as resumable.
-            modelInfo = "OpenRouter 모델: " + modelLabel
+            modelInfo = provider.title + " 모델: " + modelLabel
             text = ""
             return
         }
         guard canSave, let chat = active, chat.provider == provider else { return }
-        refreshRouterStatus()
+        refreshProviderStatus()
         guard ready else { setup = true; return }
         let request = ClaudeRequest(chat: chat, files: files, text: input)
         do { _ = try request.payload() }
@@ -294,7 +381,7 @@ final class Workspace: ObservableObject {
             } catch is CancellationError {
                 notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
             } catch let error as RouterKeyError {
-                hasRouterKey = false
+                if provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
                 notice = error.localizedDescription
                 setupMessage = notice
                 setup = true
