@@ -2,12 +2,13 @@ import Darwin
 import Foundation
 
 private enum SelectionError: LocalizedError {
-    case unsafe, changed, size
+    case unsafe, changed, size, editFailed
 
     var errorDescription: String? {
         switch self {
         case .unsafe: return "프로젝트 안의 일반 UTF-8 소스 파일만 첨부할 수 있어요. 링크, 설정 파일과 민감한 내용은 제외해 주세요."
         case .changed: return "프로젝트나 첨부 파일이 바뀌었어요. 다시 선택해 주세요."
+        case .editFailed: return "파일에 변경을 적용하지 못했어요. 쓰기 권한을 확인해 주세요."
         case .size: return "파일은 최대 5개, 개별 64KiB, 합계 128KiB까지 첨부할 수 있어요."
         }
     }
@@ -90,7 +91,7 @@ public struct ProjectFolder: Codable, Equatable, Sendable {
     }
 
     // Pin each parent and open a single name at a time, never following a link.
-    fileprivate func read(_ path: String) throws -> Attachment {
+    private func withParent<T>(of path: String, _ body: (Int32, String) throws -> T) throws -> T {
         let parts = path.components(separatedBy: "/")
         try parts.forEach(SelectionPolicy.checkName)
         guard let name = parts.last, SelectionPolicy.types.contains((name as NSString).pathExtension.lowercased())
@@ -105,10 +106,43 @@ public struct ProjectFolder: Codable, Equatable, Sendable {
                 parent = next
                 _ = try metadata(parent)
             }
-            let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
-            guard fd >= 0 else { throw SelectionError.unsafe }
-            defer { close(fd) }
-            return try Attachment(path: path, root: identity, fd: fd)
+            return try body(parent, name)
+        }
+    }
+
+    private func withFile<T>(in parent: Int32, name: String, _ body: (Int32) throws -> T) throws -> T {
+        let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { throw SelectionError.unsafe }
+        defer { close(fd) }
+        return try body(fd)
+    }
+
+    fileprivate func read(_ path: String) throws -> Attachment {
+        try withParent(of: path) { parent, name in
+            try withFile(in: parent, name: name) { try Attachment(path: path, root: identity, fd: $0) }
+        }
+    }
+
+    fileprivate func replace(_ original: Attachment, with replacement: String) throws {
+        try withParent(of: original.path) { parent, name in
+            func verifiedMode() throws -> mode_t {
+                try withFile(in: parent, name: name) { fd in
+                    let info = try metadata(fd)
+                    guard info.st_uid == getuid(), info.st_mode & S_IWUSR != 0,
+                          info.st_flags & UInt32(UF_IMMUTABLE | UF_APPEND | SF_IMMUTABLE | SF_APPEND) == 0
+                    else { throw SelectionError.editFailed }
+                    try original.validate(sameAs: Attachment(path: original.path, root: identity, fd: fd))
+                    return info.st_mode & 0o777
+                }
+            }
+            let mode = try verifiedMode()
+            let tmp = ".claudedeck-edit-" + UUID().uuidString
+            let output = openat(parent, tmp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0o600)
+            guard output >= 0 else { throw SelectionError.editFailed }
+            defer { close(output); unlinkat(parent, tmp, 0) }
+            try FileHandle(fileDescriptor: output, closeOnDealloc: false).write(contentsOf: Data(replacement.utf8))
+            guard fchmod(output, mode) == 0, fsync(output) == 0, try verifiedMode() == mode,
+                  renameat(parent, tmp, parent, name) == 0 else { throw SelectionError.editFailed }
         }
     }
 }
@@ -145,10 +179,54 @@ public struct Attachment: Identifiable, Sendable {
     }
 
     public func validate(in folder: ProjectFolder) throws {
-        let current = try folder.read(path)
+        try validate(sameAs: folder.read(path))
+    }
+
+    fileprivate func validate(sameAs current: Attachment) throws {
         guard current.root == root, current.fileID == fileID, current.changedSeconds == changedSeconds,
               current.changedNanos == changedNanos, current.text.utf8.elementsEqual(text.utf8)
         else { throw SelectionError.changed }
+    }
+}
+
+/// An inert model result. Only the user-selected snapshot, never a model-supplied path, can be applied.
+public struct EditProposal: Identifiable, Sendable {
+    public let id = UUID()
+    public let sessionID: UUID
+    public let summary: String
+    public let replacement: String
+    public let original: Attachment
+    private let project: ProjectFolder
+
+    public init(result: String, request: ClaudeRequest) throws {
+        struct Result: Decodable { let summary: String; let replacement: String }
+        guard request.proposesEdit, request.files.count == 1, let selected = request.files.first
+        else { throw DeckError.invalidInput }
+        var payload = result.trimmingCharacters(in: .whitespacesAndNewlines)
+        if payload.hasPrefix("```json\n"), payload.hasSuffix("\n```") {
+            payload = String(payload.dropFirst(8).dropLast(4))
+        }
+        guard payload.utf8.count <= 425_000,
+              let parsed = try? JSONDecoder().decode(Result.self, from: Data(payload.utf8)),
+              !parsed.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, parsed.summary.utf8.count <= 2_000,
+              !parsed.replacement.isEmpty, parsed.replacement.utf8.count <= 64 * 1024,
+              !parsed.replacement.utf8.elementsEqual(selected.text.utf8),
+              [parsed.summary, parsed.replacement].allSatisfy({
+                  $0.rangeOfCharacter(from: SelectionPolicy.controls) == nil
+                  && $0.range(of: SelectionPolicy.secrets, options: .regularExpression) == nil
+              })
+        else { throw DeckError.invalidEdit }
+        try selected.validate(in: request.project)
+        sessionID = request.id
+        summary = parsed.summary
+        replacement = parsed.replacement
+        original = selected
+        project = request.project
+    }
+
+    public func apply(in selected: ProjectFolder) throws {
+        guard selected == project else { throw SelectionError.changed }
+        try selected.replace(original, with: replacement)
     }
 }
 

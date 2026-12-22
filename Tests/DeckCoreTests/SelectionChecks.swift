@@ -84,6 +84,36 @@ enum SelectionChecks {
             try fm.removeItem(at: dir)
             try fm.moveItem(at: moved, to: dir)
         }
+        // The assistant's result does not select a path, write anything, or bypass approval checks.
+        let attachment = try project.select([file])[0]
+        let chat = Conversation(project: project)
+        let request = ClaudeRequest(chat: chat, files: [attachment], text: "n 값을 바꿔줘", proposesEdit: true)
+        let proposalData = try JSONSerialization.data(withJSONObject: [
+            "summary": "n 변경", "replacement": "let n = 99\n", "path": foreign.path
+        ])
+        let proposal = try EditProposal(result: String(decoding: proposalData, as: UTF8.self), request: request)
+        guard try Data(contentsOf: file) == body, proposal.original.path == attachment.path else {
+            throw Failure(description: "승인 전 원본, 모델 경로 무시")
+        }
+        try deny(proposal.apply(in: ProjectFolder(url: outside)), "다른 프로젝트")
+        try Data("let n = 77\n".utf8).write(to: file)
+        try deny(proposal.apply(in: project), "검토 이후 변경")
+        try body.write(to: file)
+        let fresh = ClaudeRequest(chat: chat, files: try project.select([file]), text: "n 값을 바꿔줘", proposesEdit: true)
+        try deny(EditProposal(result: #"{"summary":"변경","replacement":"password: fabricated"}"#, request: fresh), "민감한 내용")
+        let approval = try EditProposal(result: String(decoding: proposalData, as: UTF8.self), request: fresh)
+        try approval.apply(in: project)
+        guard try String(contentsOf: file, encoding: .utf8) == "let n = 99\n" else {
+            throw Failure(description: "승인한 파일 적용")
+        }
+        try deny(approval.apply(in: project), "이전 승인 재사용")
+        let linkedRequest = ClaudeRequest(chat: chat, files: try project.select([file]), text: "한 번 더", proposesEdit: true)
+        let linked = try EditProposal(result: #"{"summary":"변경","replacement":"let n = 0"}"#, request: linkedRequest)
+        try fm.removeItem(at: file)
+        try fm.createSymbolicLink(at: file, withDestinationURL: foreign)
+        try deny(linked.apply(in: project), "검토 이후 외부 링크로 바뀐 파일")
+        try fm.removeItem(at: file)
+        try body.write(to: file)
         try fm.moveItem(at: root, to: tmp.appendingPathComponent("Replaced"))
         try fm.createDirectory(at: root, withIntermediateDirectories: false)
         try deny(restored.validate(), "복원 뒤 프로젝트 교체")

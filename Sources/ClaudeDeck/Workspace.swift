@@ -31,6 +31,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var modelInfo: String?
     @Published var setupMessage: String?
     @Published var text = ""
+    @Published private(set) var editing = false
+    @Published var pendingEdit: EditProposal?
     let demo: Bool
     let paths: DeckPaths
     private let client: any Responding
@@ -257,6 +259,8 @@ final class Workspace: ObservableObject {
     }
 
     private func resetDraft() {
+        editing = false
+        pendingEdit = nil
         active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: draftReasoning) }
         modelInfo = nil
         rememberSelection()
@@ -332,6 +336,8 @@ final class Workspace: ObservableObject {
             refreshProviderStatus()
         }
         active = chat
+        editing = false
+        pendingEdit = nil
         modelInfo = nil
         rememberSelection()
         files = []
@@ -386,13 +392,34 @@ final class Workspace: ObservableObject {
         if !sending { files.removeAll { $0.id == attachment.id } }
     }
 
+    func toggleEditing() {
+        guard !sending, !checking, pendingEdit == nil else { return }
+        editing.toggle()
+        notice = nil
+    }
+
+    func applyEdit(_ proposal: EditProposal) {
+        guard !sending, !checking, pendingEdit?.id == proposal.id,
+              let chat = active, chat.id == proposal.sessionID else { return }
+        do {
+            try proposal.apply(in: chat.project)
+            pendingEdit = nil
+            notice = "‘" + proposal.original.path + "’에 수정안을 적용했어요."
+            // Reload the applied file so a follow-up edit uses the current snapshot.
+            files = (try? chat.project.select([chat.project.url.appendingPathComponent(proposal.original.path)])) ?? []
+        } catch {
+            pendingEdit = nil
+            notice = error.localizedDescription
+        }
+    }
+
     var canAnswerModelLocally: Bool {
         !demo && provider != .console && files.isEmpty
             && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
     }
 
     func send() {
-        guard !sending, !checking, task == nil else { return }
+        guard !sending, !checking, task == nil, pendingEdit == nil else { return }
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
         if canAnswerModelLocally {
@@ -402,9 +429,13 @@ final class Workspace: ObservableObject {
             return
         }
         guard canSave, let chat = active, chat.provider == provider else { return }
+        if editing && files.count != 1 {
+            notice = "코드 수정에는 수정할 기존 파일 한 개를 첨부해 주세요."
+            return
+        }
         refreshProviderStatus()
         guard ready else { setup = true; return }
-        let request = ClaudeRequest(chat: chat, files: files, text: input)
+        let request = ClaudeRequest(chat: chat, files: files, text: input, proposesEdit: editing)
         do { _ = try request.payload() }
         catch { notice = error.localizedDescription; return }
         var pending = chat
@@ -421,8 +452,20 @@ final class Workspace: ObservableObject {
             do {
                 let result = try await client.answer(request)
                 try Task.checkCancellation()
-                pending.record(Turn(.assistant, text: result))
-                _ = persist(pending)
+                if request.proposesEdit {
+                    do {
+                        let change = try EditProposal(result: result, request: request)
+                        pending.record(Turn(.assistant, text: "수정안 · " + change.summary + "\n아직 파일에는 적용하지 않았어요."))
+                        if persist(pending) { pendingEdit = change }
+                    } catch {
+                        pending.record(Turn(.assistant, text: "적용할 수 있는 수정안을 받지 못했어요. 원본은 변경하지 않았습니다."))
+                        if persist(pending) { notice = error.localizedDescription }
+                    }
+                    files = request.files
+                } else {
+                    pending.record(Turn(.assistant, text: result))
+                    _ = persist(pending)
+                }
             } catch is CancellationError {
                 notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
             } catch let error as RouterKeyError {
@@ -490,6 +533,12 @@ private struct ExampleClient: Responding {
     func answer(_ request: ClaudeRequest) async throws -> String {
         _ = try request.payload()
         try await Task.sleep(nanoseconds: 300_000_000)
+        if request.proposesEdit {
+            return String(decoding: try JSONEncoder().encode([
+                "summary": "인사말을 한국어로 바꿉니다.",
+                "replacement": request.files[0].text.replacingOccurrences(of: "Hello", with: "안녕하세요")
+            ]), as: UTF8.self)
+        }
         let text = request.resuming ? "같은 예제 세션에서 이어서 답변했어요."
             : "greet 함수는 이름 앞에 Hello와 쉼표를 붙여요. 예를 들어 greet(\"Mina\")는 \"Hello, Mina\"를 반환합니다."
         let data = try JSONSerialization.data(withJSONObject: [

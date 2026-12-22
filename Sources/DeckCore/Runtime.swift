@@ -4,7 +4,7 @@ import Security
 
 public enum DeckError: LocalizedError {
     case unsafeDirectory, unsupported, unavailable, managed, badSession, invalidOutput
-    case invalidInput, archive, setupChanged, pastedKey, routerFailed, openAIFailed, liteLLMPrerequisite, liteLLMInstall, liteLLMStart
+    case invalidInput, archive, setupChanged, pastedKey, routerFailed, openAIFailed, liteLLMPrerequisite, liteLLMInstall, liteLLMStart, invalidEdit
 
     public var errorDescription: String? {
         switch self {
@@ -18,6 +18,7 @@ public enum DeckError: LocalizedError {
         case .openAIFailed: return "OpenAI 요청에 실패했어요. 모델 ID와 키 및 API 크레딧을 확인해 주세요. 다른 공급자로 전송하지 않았어요."
         case .liteLLMPrerequisite: return "시작 설정에서 Homebrew와 Claude Code를 먼저 설치해 주세요."
         case .liteLLMInstall: return "LiteLLM 설치를 완료하지 못했어요. 네트워크를 확인하고 설정에서 다시 설치해 주세요."
+        case .invalidEdit: return "적용할 수 있는 수정안을 받지 못했어요. 원본은 변경하지 않았습니다."
         case .liteLLMStart: return "이 Mac에서 LiteLLM을 시작하지 못했어요. 앱을 다시 열어 시도해 주세요."
         case .routerFailed: return "OpenRouter 요청에 실패했어요. 모델 ID와 Claude Code 호환성, 키 및 크레딧을 확인해 주세요. Console로 재전송하지 않았어요."
         case .invalidInput: return "질문 길이 또는 첨부 파일을 확인해 주세요."

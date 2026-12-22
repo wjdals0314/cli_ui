@@ -15,6 +15,7 @@ enum DemoCheck {
         try await checkSetup(paths)
         try await checkProviders(DeckPaths(root: try paths.directory("MockProviders")))
         try await checkOpenAI(DeckPaths(root: try paths.directory("MockOpenAI")))
+        try await checkEditReview(DeckPaths(root: try paths.directory("MockEdits")))
         let state = Workspace(paths: paths, demo: true)
         await state.load()
         guard let first = state.active, state.files.count == 1 else { throw Failure.conversation }
@@ -58,6 +59,35 @@ enum DemoCheck {
         guard reopened.chats.isEmpty, reopened.active?.id != first.id else { throw Failure.deletion }
         try await render(host, "deleted")
         window.orderOut(nil)
+    }
+
+    private static func checkEditReview(_ paths: DeckPaths) async throws {
+        let state = Workspace(paths: paths, demo: true)
+        await state.load()
+        guard let chat = state.active, let file = state.files.first else { throw Failure.conversation }
+        let url = chat.project.url.appendingPathComponent(file.path)
+        let original = try Data(contentsOf: url)
+        state.toggleEditing()
+        state.text = "인사말을 한국어로 바꿔줘"
+        try await send(state)
+        guard let cancelled = state.pendingEdit, try Data(contentsOf: url) == original
+        else { throw Failure.conversation }
+        let view = NSHostingView(rootView: EditReview(proposal: cancelled, cancel: {}, apply: {}))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 530),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = view
+        defer { window.orderOut(nil) }
+        try await render(view, "edit-review", minimum: (700, 490))
+        state.pendingEdit = nil
+        state.applyEdit(cancelled)
+        guard try Data(contentsOf: url) == original else { throw Failure.conversation }
+        state.text = "인사말을 한국어로 바꿔줘"
+        try await send(state)
+        guard let approved = state.pendingEdit, approved.id != cancelled.id else { throw Failure.conversation }
+        state.applyEdit(approved)
+        guard state.active?.id == chat.id, state.pendingEdit == nil,
+              try String(contentsOf: url, encoding: .utf8).contains("안녕하세요"),
+              state.files.first?.text == approved.replacement else { throw Failure.conversation }
     }
 
     private static func checkComposer(_ host: NSView, window: NSWindow, state: Workspace) async throws {

@@ -36,6 +36,10 @@ struct DeckView: View {
         .preferredColorScheme(.light)
         .tint(Palette.rust)
         .sheet(isPresented: $state.setup, onDismiss: { focusRequest += 1 }) { SetupView(state: state) }
+        .sheet(item: $state.pendingEdit, onDismiss: { focusRequest += 1 }) { proposal in
+            EditReview(proposal: proposal, cancel: { state.pendingEdit = nil },
+                       apply: { state.applyEdit(proposal) })
+        }
         .alert("최근 대화에서 삭제할까요?", isPresented: Binding(
             get: { pendingDeletion != nil },
             set: { if !$0 { pendingDeletion = nil } }
@@ -157,7 +161,8 @@ struct DeckView: View {
                     .truncationMode(.middle)
                     .help(state.provider == .console ? state.modelLabel : "이 대화의 " + state.provider.title + " 요청 모델: " + state.modelLabel)
             }
-            Label(state.demo ? "모의 응답" : "읽기 전용", systemImage: "lock")
+            Label(state.demo ? "모의 응답" : (state.editing ? "코드 수정" : "검토"),
+                  systemImage: state.editing ? "pencil" : "doc.text.magnifyingglass")
                 .font(.caption.weight(.medium)).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
                 .background(.black.opacity(0.05), in: Capsule())
         }
@@ -263,7 +268,7 @@ struct DeckView: View {
                 ZStack(alignment: .topLeading) {
                     ChatInput(text: $state.text, editable: !state.sending, focusRequest: focusRequest, submit: state.send)
                     if state.text.isEmpty {
-                        Text("Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
+                        Text(state.editing ? "첨부한 파일을 어떻게 고칠지 알려주세요" : "Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
                             .padding(.top, 5).padding(.leading, 6)
                             .allowsHitTesting(false).accessibilityHidden(true)
                     }
@@ -275,9 +280,18 @@ struct DeckView: View {
                             .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
                             .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
                     }.disabled(state.active == nil || state.sending)
+                    Button { state.toggleEditing() } label: {
+                        Label("코드 수정", systemImage: state.editing ? "pencil.circle.fill" : "pencil.circle")
+                            .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
+                            .background(state.editing ? Palette.orange.opacity(0.35) : Palette.cream,
+                                        in: RoundedRectangle(cornerRadius: 8))
+                    }
+                    .accessibilityValue(state.editing ? "켜짐" : "꺼짐")
+                    .help("첨부 파일 한 개의 수정안을 받아 확인한 뒤 적용")
+                    .disabled(state.active == nil || state.sending || state.checking)
                     Spacer()
                     Text(state.sending ? "중지" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
-                        .font(.caption).foregroundStyle(Palette.quiet)
+                        .font(.caption).foregroundStyle(Palette.quiet).lineLimit(1)
                     if !state.reasoningOptions.isEmpty {
                         Menu {
                             ForEach(state.reasoningOptions) { effort in
@@ -319,5 +333,46 @@ struct DeckView: View {
                  : "질문과 선택한 파일 전체를 \(state.provider.title)로 전송합니다. API 요금이 발생할 수 있어요.")
                 .font(.caption).foregroundStyle(Palette.quiet).frame(maxWidth: .infinity)
         }
+    }
+}
+
+struct EditReview: View {
+    let proposal: EditProposal
+    let cancel: () -> Void
+    let apply: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("파일 수정안 검토").font(.title2.bold())
+            Text(verbatim: proposal.original.path).font(.callout.monospaced())
+            Text(verbatim: proposal.summary).font(.callout).textSelection(.enabled)
+                .lineLimit(4)
+            HStack(spacing: 12) {
+                preview("원본", proposal.original.text)
+                preview("변경안", proposal.replacement)
+            }
+            Text("적용을 눌러야 이 파일이 바뀝니다. 그 사이 파일이 수정되면 덮어쓰지 않습니다.")
+                .font(.caption).foregroundStyle(Palette.quiet)
+            HStack {
+                Spacer()
+                Button("취소", role: .cancel, action: cancel).keyboardShortcut(.cancelAction)
+                Button("이 파일에 적용", action: apply).buttonStyle(.borderedProminent)
+            }
+        }
+        .padding(22).frame(minWidth: 720, minHeight: 510)
+        .foregroundStyle(Palette.ink).background(Palette.cream)
+    }
+
+    private func preview(_ title: String, _ content: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            ScrollView([.vertical, .horizontal]) {
+                Text(verbatim: content)
+                    .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+            .background(.white, in: RoundedRectangle(cornerRadius: 8))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }
