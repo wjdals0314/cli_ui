@@ -512,7 +512,8 @@ final class Workspace: ObservableObject {
 
     func send() {
         guard !sending, !checking, task == nil, pendingEdit == nil else { return }
-        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let originalText = text
+        let input = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
         if canAnswerModelLocally {
             // A settings lookup must never send the selected files or start a CLI session.
@@ -563,18 +564,25 @@ final class Workspace: ObservableObject {
                     pending.record(Turn(.assistant, text: result))
                     _ = persist(pending)
                 }
-            } catch is CancellationError {
-                drafts[request.id, default: Draft()].notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
-            } catch let error as RouterKeyError {
-                if request.provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
-                drafts[request.id, default: Draft()].notice = error.localizedDescription
-                if sendingHere {
-                    setupMessage = notice
-                    setup = true
-                }
             } catch {
-                drafts[request.id, default: Draft()].notice = error is DeckError || error is ProcessFailure
-                    ? error.localizedDescription : "요청을 완료하지 못했어요. CLI 설치와 첨부 파일을 확인해 주세요."
+                // The user may be composing in a different chat. Never restore into the visible draft.
+                var failed = drafts[request.id] ?? Draft()
+                failed.text = originalText
+                failed.files = request.files
+                if Task.isCancelled || error is CancellationError {
+                    failed.notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
+                } else if let error = error as? RouterKeyError {
+                    if request.provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
+                    failed.notice = error.localizedDescription
+                    if sendingHere {
+                        setupMessage = failed.notice
+                        setup = true
+                    }
+                } else {
+                    failed.notice = error is DeckError || error is ProcessFailure
+                        ? error.localizedDescription : "요청을 완료하지 못했어요. CLI 설치와 첨부 파일을 확인해 주세요."
+                }
+                drafts[request.id] = failed
             }
         }
     }

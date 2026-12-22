@@ -192,6 +192,7 @@ enum DemoCheck {
         func answer(_ request: ClaudeRequest) async throws -> String {
             lastRequest = request
             if request.text.hasPrefix("지연") { try await Task.sleep(nanoseconds: 350_000_000) }
+            if request.text == "모의 오류" { throw DeckError.invalidOutput }
             _ = try request.payload()
             if request.provider != .console {
                 guard let flag = request.arguments.firstIndex(of: "--model"), request.arguments[flag + 1] == request.model
@@ -496,7 +497,9 @@ enum DemoCheck {
               restored.chats.first(where: { $0.id == router.id })?.turns.last?.text == "OpenRouter 재개"
         else { throw Failure.provider }
         restored.switchTo(router)
-        restored.text = "지연 취소"
+        try restored.attach([file])
+        restored.toggleEditing()
+        restored.text = "지연 취소\n"
         restored.send()
         restored.switchTo(first)
         restored.switchTo(router)
@@ -508,7 +511,20 @@ enum DemoCheck {
               preferences.string(forKey: "ClaudeDeck.selectedConversation") == first.id.uuidString
         else { throw Failure.conversation }
         restored.switchTo(router)
-        guard restored.active?.interrupted == true, restored.notice != nil else { throw Failure.provider }
+        guard restored.active?.interrupted == true, restored.notice != nil, restored.editing,
+              restored.text == "지연 취소\n", restored.files.first?.path == file.lastPathComponent
+        else { throw Failure.provider }
+        restored.text = "모의 오류"
+        restored.send()
+        restored.switchTo(first)
+        try await waitForReply(restored)
+        guard restored.notice == nil, restored.text == "초안 유지", restored.files.count == 1 else { throw Failure.conversation }
+        restored.switchTo(router)
+        guard restored.notice == DeckError.invalidOutput.localizedDescription,
+              restored.text == "모의 오류", restored.editing, let retry = restored.files.first
+        else { throw Failure.conversation }
+        restored.remove(retry)
+        restored.toggleEditing()
         restored.text = "두 번째 초안"
         restored.switchTo(first)
         guard restored.text == "초안 유지", restored.files.count == 1 else { throw Failure.conversation }

@@ -247,7 +247,7 @@ struct DeckView: View {
                     }
                     if state.sendingHere {
                         HStack { ProgressView().controlSize(.small); Text("답변을 기다리고 있어요…") }
-                    } else if state.active?.interrupted == true {
+                    } else if state.active?.interrupted == true && state.notice == nil {
                         Text("답변을 받지 못했어요. 다음 요청은 이 세션으로만 재개해요. 세션이 없다면 새 대화를 시작하세요.")
                             .font(.callout).foregroundStyle(Palette.rust)
                     }
