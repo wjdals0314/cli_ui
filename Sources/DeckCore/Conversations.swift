@@ -1,6 +1,15 @@
 import Foundation
 import Darwin
 
+public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable {
+    case console, openRouter
+
+    public var id: String { rawValue }
+    public var title: String { self == .console ? "Claude Console" : "OpenRouter" }
+    public var model: String { self == .console ? "default" : "anthropic/claude-sonnet-5[1m]" }
+    public var modelTitle: String { self == .console ? "CLI 기본 모델" : "Claude Sonnet 5" }
+}
+
 public struct Turn: Codable, Identifiable, Sendable {
     public enum Role: String, Codable, Sendable { case user, assistant }
     public let id: UUID
@@ -20,6 +29,8 @@ public struct Conversation: Codable, Identifiable, Sendable {
     // The app chooses a new CLI UUID before the first request and never reassigns it.
     public let id: UUID
     public let project: ProjectFolder
+    public let provider: ChatProvider
+    public let model: String
     public private(set) var turns: [Turn] = []
     public private(set) var updated = Date()
     public var title: String {
@@ -28,9 +39,30 @@ public struct Conversation: Codable, Identifiable, Sendable {
     }
     public var interrupted: Bool { turns.last?.role == .user }
 
-    public init(project: ProjectFolder) {
+    public init(project: ProjectFolder, provider: ChatProvider = .console) {
         id = UUID()
         self.project = project
+        self.provider = provider
+        model = provider.model
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, project, provider, model, turns, updated }
+
+    public init(from decoder: Decoder) throws {
+        let record = try decoder.container(keyedBy: CodingKeys.self)
+        id = try record.decode(UUID.self, forKey: .id)
+        project = try record.decode(ProjectFolder.self, forKey: .project)
+        turns = try record.decode([Turn].self, forKey: .turns)
+        updated = try record.decode(Date.self, forKey: .updated)
+        // Only the original v1 schema lacks both fields. Never repair a partial route by guessing.
+        if !record.contains(.provider) && !record.contains(.model) {
+            provider = .console
+            model = provider.model
+        } else {
+            provider = try record.decode(ChatProvider.self, forKey: .provider)
+            model = try record.decode(String.self, forKey: .model)
+            guard model == provider.model else { throw DeckError.archive }
+        }
     }
 
     public mutating func record(_ turn: Turn) {
@@ -68,7 +100,8 @@ public struct History: Sendable {
     public func save(_ chats: [Conversation]) throws {
         let path = try url()
         let data = try JSONEncoder().encode(chats)
-        guard data.count <= 32 * 1024 * 1024 else { throw DeckError.archive }
+        guard data.count <= 32 * 1024 * 1024,
+              !RouterKey.resemblesKey(String(decoding: data, as: UTF8.self)) else { throw DeckError.archive }
         let tmp = path.deletingLastPathComponent().appendingPathComponent(UUID().uuidString)
         let fd = open(tmp.path, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW_ANY, 0o600)
         guard fd >= 0 else { throw DeckError.archive }

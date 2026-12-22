@@ -87,6 +87,30 @@ enum SessionChecks {
             try check(chat.interrupted == (chat.id == second.id), "중단된 대화 복원")
         }
         let archive = paths.root.appendingPathComponent("conversations.json")
+        var legacy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(first)) as! [String: Any]
+        legacy.removeValue(forKey: "provider")
+        legacy.removeValue(forKey: "model")
+        func restore(_ record: [String: Any]) throws -> Conversation {
+            try JSONDecoder().decode(Conversation.self, from: JSONSerialization.data(withJSONObject: record))
+        }
+        let old = try restore(legacy)
+        try check(old.id == first.id && old.provider == .console && old.model == "default", "v1 기록 호환")
+        for invalid in [["provider": "openRouter"], ["model": "default"],
+                        ["provider": "unknown", "model": "default"],
+                        ["provider": "openRouter", "model": "default"],
+                        ["provider": "console", "model": ChatProvider.openRouter.model]] {
+            try deny(restore(legacy.merging(invalid) { _, new in new }), "불완전한 공급자 및 모델 복원 차단")
+        }
+        let router = Conversation(project: project, provider: .openRouter)
+        try history.save([old, router])
+        let mixed = try history.load()
+        try check(mixed.first(where: { $0.id == router.id })?.model == "anthropic/claude-sonnet-5[1m]"
+                  && mixed.first(where: { $0.id == router.id })?.provider == .openRouter
+                  && mixed.first(where: { $0.id == old.id })?.provider == .console, "공급자별 기록 복원")
+        var pasted = router
+        pasted.record(Turn(.user, text: "sk-" + "or-" + UUID().uuidString))
+        try deny(history.save([pasted]), "키 형식이 포함된 기록 저장 차단")
+        try check(try history.load().count == 2, "저장 차단 시 원본 유지")
         let mode = try fm.attributesOfItem(atPath: archive.path)[.posixPermissions] as? NSNumber
         try check(mode?.intValue == 0o600, "기록 권한")
         let bad = Data("broken".utf8)
