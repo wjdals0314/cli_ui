@@ -168,8 +168,25 @@ enum DemoCheck {
         }
         let state = workspace()
         await state.load()
-        state.start(try ProjectFolder(url: try paths.directory("Sample")))
         state.selectProvider(.openAI)
+        guard state.selectedReasoning == .high, state.reasoningTitle(.high) == "High (Default)",
+              state.reasoningTitle(.medium) == "Medium",
+              state.saveOpenAIModel("gpt-6.1-terra"), state.selectReasoning(OpenAIReasoning.none),
+              state.saveOpenAIModel("gpt-6.2-sol"), state.selectedReasoning == .high
+        else { throw Failure.provider }
+        let restoredDraft = workspace()
+        await restoredDraft.load()
+        guard restoredDraft.selectedReasoning == .high else { throw Failure.provider }
+        prefs.set("medium", forKey: "ClaudeDeck.openAIReasoning")
+        let customized = workspace()
+        await customized.load()
+        guard customized.selectedReasoning == .medium, customized.reasoningTitle(.high) == "High (Default)",
+              customized.selectReasoning(nil), customized.selectedReasoning == .high
+        else { throw Failure.provider }
+        state.start(try ProjectFolder(url: try paths.directory("Sample")))
+        guard let fresh = state.active, fresh.reasoning == nil,
+              ClaudeRequest(chat: fresh, files: [], text: "새 대화").reasoning == .high
+        else { throw Failure.provider }
         let openAIKey = ["sk", "proj", UUID().uuidString].joined(separator: "-")
         let routerKey = ["sk", "or", UUID().uuidString].joined(separator: "-")
         let wrongAccepted = await state.connectOpenAI(routerKey)
@@ -222,13 +239,14 @@ enum DemoCheck {
               reopened.active?.turns.last?.text == "OpenAI 재개",
               try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == .xhigh
         else { throw Failure.provider }
-        guard reopened.selectReasoning(nil), reopened.selectedReasoning == .medium,
-              reopened.reasoningTitle(.medium) == "Medium (Default)",
+        guard reopened.selectReasoning(nil), reopened.selectedReasoning == .high,
+              reopened.reasoningTitle(.high) == "High (Default)",
               reopened.active?.id == savedChat.id,
               try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == nil,
               let resumedDefault = reopened.active,
-              ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == .medium
+              ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == .high
         else { throw Failure.provider }
+        try await render(composer, "openai-default-composer")
         await reopened.deleteOpenAIKey()
         guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
         else { throw Failure.provider }
@@ -249,14 +267,15 @@ enum DemoCheck {
         try Data("let example = 1".utf8).write(to: file, options: .withoutOverwriting)
         state.start(try ProjectFolder(url: project))
         state.setup = false
-        guard state.selectReasoning(.high), state.selectedReasoning == .high else { throw Failure.provider }
+        guard state.selectedReasoning == .high, state.reasoningTitle(.high) == "High (Default)" else { throw Failure.provider }
         state.text = "첫 질문"
         try await send(state)
         guard let first = state.active, first.turns.last?.text == "Claude Console 시작" else { throw Failure.provider }
         try state.attach([file])
         state.text = "보내지 않을 내용"
         state.selectProvider(.openRouter)
-        guard !state.ready, state.active?.id != first.id, state.active?.turns.isEmpty == true,
+        guard state.selectedReasoning == .high, state.reasoningTitle(.high) == "High (Default)",
+              !state.ready, state.active?.id != first.id, state.active?.turns.isEmpty == true,
               state.files.isEmpty, state.text.isEmpty else { throw Failure.provider }
         state.text = "다른 공급자에 보낼 질문"
         state.send()

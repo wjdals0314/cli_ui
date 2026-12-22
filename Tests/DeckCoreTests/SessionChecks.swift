@@ -21,6 +21,28 @@ enum SessionChecks {
         try fm.createDirectory(at: tmp, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: tmp) }
         let project = try ProjectFolder(url: tmp)
+        for provider in ChatProvider.allCases {
+            let models = provider == .openAI ? OpenAIModel.presets.map(\.id) : [provider.model]
+            for model in models {
+                let chat = Conversation(project: project, provider: provider, openAIModel: model)
+                let fresh = ClaudeRequest(chat: chat, files: [], text: "새 질문")
+                try check(fresh.reasoning == .high, "새 대화 기본 강도")
+                for effort in [nil] + provider.reasoningOptions(for: model).map(Optional.some) {
+                    var saved = chat
+                    try check(saved.setReasoning(effort), "강도 선택")
+                    let restored = try JSONDecoder().decode(Conversation.self, from: JSONEncoder().encode(saved))
+                    let request = ClaudeRequest(chat: restored, files: [], text: "이어서")
+                    let expected = effort ?? .high
+                    try check(restored.reasoning == effort && request.reasoning == expected, "저장 강도와 기본값 구분")
+                    let args = request.arguments
+                    if provider == .openAI {
+                        try check(!args.contains("--effort"), "OpenAI 게이트웨이 강도 사용")
+                    } else {
+                        try check(args.drop(while: { $0 != "--effort" }).dropFirst().first == expected.rawValue, "CLI 강도")
+                    }
+                }
+            }
+        }
         let file = tmp.appendingPathComponent("Demo.swift")
         let source = "// @other.md\n// !do-not-run\nlet text = \"example\"\n"
         try Data(source.utf8).write(to: file)

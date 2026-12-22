@@ -19,7 +19,7 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
 
     public func defaultReasoning(for model: String) -> OpenAIReasoning? {
         guard !reasoningOptions(for: model).isEmpty else { return nil }
-        return self == .openAI ? .medium : .high
+        return .high
     }
 
     func accepts(model: String) -> Bool {

@@ -23,7 +23,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var hasOpenAIKey = false
     @Published private(set) var liteLLMInstalled = false
     @Published private(set) var openAIModel = ChatProvider.openAI.model
-    @Published private(set) var openAIReasoning: OpenAIReasoning? = .medium
+    @Published private(set) var openAIReasoning: OpenAIReasoning?
     @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
@@ -91,7 +91,7 @@ final class Workspace: ObservableObject {
         else { return false }
         let changed = active.map { $0.model != id } ?? false
         openAIModel = id
-        if let openAIReasoning, !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(.medium) }
+        if let openAIReasoning, !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(nil) }
         preferences?.set(id, forKey: Self.openAIModelPreference)
         modelInfo = nil
         if changed { resetDraft() }

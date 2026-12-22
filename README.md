@@ -63,7 +63,7 @@ swift run ClaudeDeck
 
 1. **시작 설정 → OpenAI**에서 OpenAI API 키를 붙여 넣고 **저장 및 준비**를 선택합니다.
 2. 처음 한 번 앱 안에서 LiteLLM 설치를 승인합니다. Claude Code가 먼저 준비되어 있어야 합니다. 호환 Python이 없으면 Homebrew로 Python 3.12를 설치하고, PyPI에서 LiteLLM과 의존성을 받아 앱 전용 환경을 만듭니다. 별도의 터미널 명령은 필요하지 않습니다.
-3. 프로젝트 폴더를 선택하고 질문을 보냅니다. GPT-6.3 Astra, GPT-6.2 Sol(기본), GPT-6.1 Terra, GPT-6 Luna를 선택할 수 있습니다. 모델 변경은 새 채팅부터 적용됩니다. 채팅창의 보내기 버튼 왼쪽에서 **Low, Medium, High, XHigh, Max**를 고릅니다. Terra와 Luna에는 **Off**도 있습니다. 강도는 현재 대화의 다음 질문부터 적용되고, 기록이나 초안을 초기화하지 않습니다. Claude Console과 OpenRouter에서도 보내기 옆 메뉴에 같은 영어 단계가 표시됩니다. 별도 Default 항목 없이 앱 기본값을 표시합니다. OpenAI는 **Medium (Default)**, Claude Console과 OpenRouter는 **High (Default)**입니다. 이 둘은 공식 CLI의 `--effort`로 요청하며, 실제 지원 여부는 선택한 모델과 공급자에 따릅니다. 실제 API 과금 및 모델 이용 권한은 첫 요청에 적용됩니다.
+3. 프로젝트 폴더를 선택하고 질문을 보냅니다. GPT-6.3 Astra, GPT-6.2 Sol(기본), GPT-6.1 Terra, GPT-6 Luna를 선택할 수 있습니다. 모델 변경은 새 채팅부터 적용됩니다. 채팅창의 보내기 버튼 왼쪽에서 **Low, Medium, High, XHigh, Max**를 고릅니다. Terra와 Luna에는 **Off**도 있습니다. 강도는 현재 대화의 다음 질문부터 적용되고, 기록이나 초안을 초기화하지 않습니다. Claude Console과 OpenRouter에서도 보내기 옆 메뉴에 같은 영어 단계가 표시됩니다. 별도 Default 항목 없이 앱 기본값을 표시합니다. 세 공급자 모두 **High (Default)**입니다. Claude Console과 OpenRouter는 공식 CLI의 `--effort`로 요청하며, 실제 지원 여부는 선택한 모델과 공급자에 따릅니다. 실제 API 과금 및 모델 이용 권한은 첫 요청에 적용됩니다.
 
 키는 OpenRouter와 별도의 macOS 키체인 항목에 저장됩니다. Claude Code에는 매 요청마다 새로 만든 로컬 토큰만 전달합니다. LiteLLM이 이 Mac 안의 루프백에서 필요한 동안만 실행되며 OpenAI에 요청합니다. OpenAI에서 오류가 나도 다른 공급자로 다시 보내지 않습니다. 파일 수정은 모델이 아니라 앱의 확인 화면을 통해 적용합니다.
 
