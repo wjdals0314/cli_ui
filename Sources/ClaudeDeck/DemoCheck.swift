@@ -5,7 +5,7 @@ import SwiftUI
 // Explicit offline self-check for both SwiftPM and the packaged executable.
 @MainActor
 enum DemoCheck {
-    enum Failure: Error { case rendering, conversation, setup, provider, typing, deletion }
+    enum Failure: Error { case rendering, conversation, setup, provider, isolation, typing, deletion }
 
     static func run() async throws {
         _ = NSApplication.shared
@@ -285,9 +285,97 @@ enum DemoCheck {
               ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == .high
         else { throw Failure.provider }
         try await render(composer, "openai-default-composer")
+        try await checkProviderIsolation(reopened, client: client, workspace: workspace, host: composer,
+                                         file: file, routerKey: routerKey, paths: paths)
         await reopened.deleteOpenAIKey()
         guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
         else { throw Failure.provider }
+    }
+
+    private static func checkProviderIsolation(_ state: Workspace, client: MockClient,
+                                               workspace: () -> Workspace, host: NSView,
+                                               file: URL, routerKey: String, paths: DeckPaths) async throws {
+        guard let original = state.active else { throw Failure.isolation }
+        state.selectProvider(.openRouter)
+        await state.connectRouter(routerKey)
+        state.text = "OpenRouter 전용 질문"
+        try state.attach([file])
+        try await send(state)
+        guard let router = state.active, router.provider == .openRouter, router.id != original.id,
+              router.turns.first?.files == [file.lastPathComponent] else { throw Failure.isolation }
+        try state.attach([file])
+        state.text = "OpenRouter 미전송 초안"
+        state.toggleEditing()
+        let oldInput = state.composerText
+        state.selectProvider(.openAI)
+        guard state.sessionNotice != nil, state.text.isEmpty, state.files.isEmpty else { throw Failure.isolation }
+        state.switchTo(router)
+        oldInput.wrappedValue = "늦게 도착한 입력"
+        guard state.provider == .openAI, state.ready, state.modelLabel == "gpt-6.2-sol",
+              state.displayedChat?.id == router.id, state.displayedChat?.turns.last?.model == router.model,
+              state.active?.turns.isEmpty == true, state.sessionNotice != nil,
+              state.text.isEmpty, state.files.isEmpty, !state.editing, state.pendingEdit == nil
+        else { throw Failure.isolation }
+        state.text = "/model"
+        state.send()
+        guard state.modelInfo == "OpenAI 모델: gpt-6.2-sol", !state.sending,
+              state.saveOpenAIModel("gpt-6-luna"), state.selectReasoning(OpenAIReasoning.none)
+        else { throw Failure.isolation }
+        let restored = workspace()
+        await restored.load()
+        guard restored.provider == .openAI, restored.modelLabel == "gpt-6-luna",
+              restored.displayedChat?.id == router.id, restored.active?.id != router.id,
+              restored.active?.turns.isEmpty == true, restored.sessionNotice != nil
+        else { throw Failure.isolation }
+        let question = "새 질문"
+        state.text = question
+        try await render(host, "openai-router-history")
+        try await send(state)
+        guard let sent = await client.lastRequest, sent.provider == .openAI, sent.model == "gpt-6-luna",
+              sent.reasoning == OpenAIReasoning.none, !sent.resuming, !sent.proposesEdit,
+              sent.id != router.id, sent.id != original.id, sent.files.isEmpty,
+              sent.arguments.suffix(4) == ["--model", sent.model, "--session-id", sent.id.uuidString.lowercased()],
+              !sent.arguments.contains("--resume"),
+              !sent.arguments.joined().contains(router.id.uuidString.lowercased()),
+              !sent.arguments.joined().contains(router.model),
+              let input = try JSONSerialization.jsonObject(with: sent.payload()) as? [String: Any],
+              input.count == 2, input["question"] as? String == question, (input["files"] as? [Any])?.isEmpty == true,
+              state.displayedChat?.id == sent.id, state.sessionNotice == nil,
+              state.active?.turns.map(\.text) == [question, "OpenAI 시작"]
+        else { throw Failure.isolation }
+        let history = try History(paths: paths).load()
+        guard let old = history.first(where: { $0.id == router.id }), old.provider == .openRouter,
+              old.model == router.model, old.turns.map(\.id) == router.turns.map(\.id),
+              old.turns.allSatisfy({ $0.model == router.model }), history.count == 3
+        else { throw Failure.isolation }
+        guard let second = state.active else { throw Failure.conversation }
+        state.text = "두 번째 초안"
+        try state.attach([file])
+        state.switchTo(original)
+        state.text = "첫 번째 초안"
+        state.switchTo(second)
+        guard state.text == "두 번째 초안", state.files.count == 1, state.modelLabel == sent.model
+        else { throw Failure.conversation }
+        state.switchTo(original)
+        guard state.text == "첫 번째 초안", state.files.isEmpty, state.modelLabel == original.model
+        else { throw Failure.conversation }
+        state.text = "지연 응답"
+        state.send()
+        state.switchTo(second)
+        guard state.sendingID == original.id, !state.sendingHere else { throw Failure.conversation }
+        try await waitForReply(state)
+        guard state.active?.id == second.id, state.text == "두 번째 초안", state.files.count == 1,
+              state.modelLabel == sent.model, state.selectedReasoning == OpenAIReasoning.none,
+              state.active?.turns.count == second.turns.count,
+              let updated = state.chats.first(where: { $0.id == original.id }),
+              updated.turns.count == original.turns.count + 2, updated.turns.last?.model == original.model,
+              updated.turns.last?.text == "OpenAI 재개"
+        else { throw Failure.conversation }
+        state.selectProvider(.openRouter)
+        state.switchTo(router)
+        guard state.text == "OpenRouter 미전송 초안", state.files.count == 1, state.editing,
+              state.active?.id == router.id, state.sessionNotice == nil else { throw Failure.isolation }
+        state.selectProvider(.openAI)
     }
 
     private static func checkProviders(_ paths: DeckPaths) async throws {
@@ -367,7 +455,8 @@ enum DemoCheck {
         restored.send()
         restored.stop()
         try await waitForReply(restored)
-        guard restored.active?.id == first.id, restored.active?.turns.count == first.turns.count,
+        guard restored.displayedChat?.id == first.id, restored.displayedChat?.turns.count == first.turns.count,
+              restored.provider == .openRouter, restored.active?.turns.isEmpty == true,
               restored.files.first?.path == file.lastPathComponent, restored.text == "초안 유지",
               restored.notice == nil, restored.pendingEdit == nil,
               restored.chats.first(where: { $0.id == router.id })?.turns.last?.text == "OpenRouter 재개"
@@ -442,6 +531,8 @@ enum DemoCheck {
         restored.switchTo(first)
         guard let attachment = restored.files.first, restored.text == "초안 유지" else { throw Failure.conversation }
         restored.remove(attachment)
+        restored.selectProvider(.console)
+        restored.switchTo(first)
         guard restored.selectedReasoning == .high, restored.selectReasoning(nil), restored.selectedReasoning == .high,
               restored.reasoningTitle(.high) == "High (Default)",
               let defaultConsole = restored.active,
@@ -479,6 +570,7 @@ enum DemoCheck {
 
     private static func send(_ state: Workspace) async throws {
         state.send()
+        guard state.sendingHere else { throw Failure.conversation }
         try await waitForReply(state)
         guard !state.sending, state.notice == nil, state.active?.turns.last?.role == .assistant
         else { throw Failure.conversation }

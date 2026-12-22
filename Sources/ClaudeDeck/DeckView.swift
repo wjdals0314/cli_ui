@@ -22,7 +22,7 @@ struct DeckView: View {
             VStack(spacing: 0) {
                 header
                 Divider()
-                if state.active?.turns.isEmpty != false {
+                if state.displayedChat?.turns.isEmpty != false {
                     welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     messages
@@ -48,7 +48,7 @@ struct DeckView: View {
             Button("삭제", role: .destructive) { state.deleteChat(chat.id) }
         } message: { chat in
             Text(verbatim: "‘" + chat.title + "’의 앱 기록을 삭제합니다. CLI 자체 기록은 그대로 남습니다."
-                 + (state.active?.id == chat.id && (!state.text.isEmpty || !state.files.isEmpty)
+                 + (state.displayedChat?.id == chat.id && (!state.text.isEmpty || !state.files.isEmpty)
                     ? " 작성 중인 내용과 첨부 선택도 비워집니다." : ""))
         }
         .onChange(of: state.active?.id) {
@@ -126,7 +126,7 @@ struct DeckView: View {
                             .disabled(!state.canDeleteChat)
                             .padding(.trailing, 4)
                         }
-                        .background(.white.opacity(chat.id == state.active?.id ? 0.105 : 0),
+                        .background(.white.opacity(chat.id == state.displayedChat?.id ? 0.105 : 0),
                                     in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
@@ -150,7 +150,7 @@ struct DeckView: View {
         HStack(spacing: 9) {
             Text(state.active?.project.url.lastPathComponent ?? "워크스페이스").foregroundStyle(Palette.quiet)
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Palette.quiet)
-            Text(state.active?.title ?? "새 대화").fontWeight(.semibold)
+            Text(state.displayedChat?.title ?? "새 대화").fontWeight(.semibold)
             Spacer(minLength: 6)
             if !state.demo {
                 Button { state.setup = true } label: {
@@ -161,7 +161,7 @@ struct DeckView: View {
                 }.buttonStyle(.plain).font(.callout).disabled(state.sending)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(state.provider == .console ? state.modelLabel : "이 대화의 " + state.provider.title + " 요청 모델: " + state.modelLabel)
+                    .help(state.provider == .console ? state.modelLabel : "다음 질문의 " + state.provider.title + " 요청 모델: " + state.modelLabel)
             }
             Label(state.demo ? "모의 응답" : (state.editing ? "코드 수정" : "검토"),
                   systemImage: state.editing ? "pencil" : "doc.text.magnifyingglass")
@@ -214,7 +214,7 @@ struct DeckView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 26) {
-                    ForEach(state.active?.turns ?? []) { turn in
+                    ForEach(state.displayedChat?.turns ?? []) { turn in
                         if turn.role == .user {
                             VStack(alignment: .leading, spacing: 7) {
                                 ForEach(turn.files, id: \.self) { path in
@@ -241,12 +241,12 @@ struct DeckView: View {
                 }
                 .frame(maxWidth: 760, alignment: .leading).padding(26).frame(maxWidth: .infinity)
             }
-            .onChange(of: state.active?.turns.last?.id, initial: true) { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: state.displayedChat?.turns.last?.id, initial: true) { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 
     private func responseLabel(_ turn: Turn) -> String {
-        guard !state.demo, let chat = state.active else { return "Claude Code" }
+        guard !state.demo, let chat = state.displayedChat else { return "Claude Code" }
         guard chat.provider != .console else { return chat.provider.title }
         return chat.provider.title + " · " + (turn.model ?? chat.model)
     }
@@ -280,6 +280,10 @@ struct DeckView: View {
                         .lineLimit(1).truncationMode(.middle)
                 }.buttonStyle(.plain).foregroundStyle(Palette.rust).font(.callout)
             }
+            if let notice = state.sessionNotice {
+                Label(notice, systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(Palette.rust).fixedSize(horizontal: false, vertical: true)
+            }
             if let info = state.modelInfo {
                 Label(info, systemImage: "info.circle")
                     .font(.callout).foregroundStyle(Palette.ink)
@@ -302,7 +306,7 @@ struct DeckView: View {
                 }
                 ZStack(alignment: .topLeading) {
                     ChatInput(text: state.composerText, editable: !state.sendingHere, focusRequest: focusRequest, submit: state.send)
-                        .id(state.active?.id)
+                        .id(state.active?.id.uuidString ?? state.provider.rawValue)
                     if state.text.isEmpty {
                         Text(state.editing ? "첨부한 파일을 어떻게 고칠지 알려주세요" : "Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
                             .padding(.top, 5).padding(.leading, 6)

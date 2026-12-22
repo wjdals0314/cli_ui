@@ -39,7 +39,7 @@ struct SetupView: View {
                             Text(option.title).tag(option)
                         }
                     }.pickerStyle(.segmented).labelsHidden().disabled(state.checking)
-                    Text("공급자를 바꾸면 새 대화가 열리고 작성 중인 질문과 첨부가 비워집니다.")
+                    Text("공급자를 바꾸면 새 세션이 열립니다. 기존 대화와 첨부는 새 공급자에게 보내지 않아요.")
                         .font(.callout).foregroundStyle(Palette.quiet)
                     row(.homebrew, name: "Homebrew", icon: "shippingbox", subtitle:
                         info.brew?.path ?? (info.claude == nil ? "Claude Code 캐스크 설치에 필요" : "기존 CLI 사용 시 선택 사항"), info)

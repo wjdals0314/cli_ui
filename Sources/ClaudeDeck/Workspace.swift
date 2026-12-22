@@ -12,10 +12,21 @@ extension UserDefaults: ChatPreferences {}
 @MainActor
 final class Workspace: ObservableObject {
     @Published private(set) var chats: [Conversation] = []
-    @Published private(set) var unsent: [Conversation] = []
+    @Published private var parked: [Conversation] = []
+    var unsent: [Conversation] {
+        parked.filter { $0.provider == provider && drafts[$0.id]?.preview == nil }
+    }
+    // Only active can be submitted. History from another provider is for display only.
     @Published private(set) var active: Conversation?
+    var displayedChat: Conversation? { draft.preview ?? active }
+    var sessionNotice: String? {
+        guard let previous = draft.preview?.provider ?? draft.previousProvider else { return nil }
+        return "\(provider.title)에서 새 세션을 시작합니다. \(previous.title)의 대화와 첨부는 전송하지 않습니다."
+    }
     @Published private(set) var installation: Installation?
     private struct Draft {
+        var preview: Conversation?
+        var previousProvider: ChatProvider?
         var files: [Attachment] = []
         var editing: Bool = false
         var notice: String?
@@ -52,8 +63,9 @@ final class Workspace: ObservableObject {
     }
     var composerText: Binding<String> {
         let id = active?.id
+        let source = provider
         return Binding(get: { self.drafts[id]?.text ?? "" }, set: { value in
-            if self.active?.id == id { self.text = value }
+            if self.active?.id == id && self.provider == source && !self.sendingHere { self.text = value }
         })
     }
     var pendingEdit: EditProposal? {
@@ -64,7 +76,10 @@ final class Workspace: ObservableObject {
     @Published private(set) var sendingID: UUID?
     var sending: Bool { sendingID != nil }
     var sendingHere: Bool { sending && sendingID == active?.id }
-    var runningChat: Conversation? { chats.first { $0.id == sendingID } }
+    var runningChat: Conversation? {
+        guard let sendingID else { return nil }
+        return chats.first { $0.id == sendingID }
+    }
 
     @Published private(set) var checking = false
     @Published private(set) var canSave = true
@@ -230,7 +245,7 @@ final class Workspace: ObservableObject {
             let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
             provider = preferred ?? chats.first?.provider ?? .console
             if let selection = preferences?.string(forKey: Self.chatPreference) {
-                active = chats.first { $0.id.uuidString == selection && $0.provider == provider }
+                if let chat = chats.first(where: { $0.id.uuidString == selection }) { openChat(chat) }
             } else {
                 active = chats.first?.provider == provider ? chats.first : nil
             }
@@ -310,22 +325,29 @@ final class Workspace: ObservableObject {
         guard !demo, !sending, !checking, provider != value else { return }
         plan = nil
         setupMessage = nil
+        let previous = provider
         provider = value
+        preferences?.set(value.rawValue, forKey: Self.providerPreference)
         resetDraft()
+        draft.previousProvider = previous
         refreshProviderStatus()
+    }
+
+    private func newSession(_ project: ProjectFolder) -> Conversation {
+        Conversation(project: project, provider: provider, routerModel: routerModel,
+                     openAIModel: openAIModel, reasoning: draftReasoning)
     }
 
     private func resetDraft() {
         if active?.turns.isEmpty != false { drafts[active?.id] = nil }
-        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: draftReasoning) }
+        active = active.map { newSession($0.project) }
         rememberSelection()
     }
 
     private func rememberSelection() {
         // An unsent chat is not in History. Keep it unselected after restarting instead of
         // silently reopening the previous session with a replacement credential.
-        preferences?.set(provider.rawValue, forKey: Self.providerPreference)
-        preferences?.set(active?.id.uuidString ?? "new", forKey: Self.chatPreference)
+        preferences?.set(displayedChat?.id.uuidString ?? "new", forKey: Self.chatPreference)
     }
 
     // A connection here is local. Authentication happens only on an explicit Send.
@@ -373,29 +395,36 @@ final class Workspace: ObservableObject {
         guard !checking else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = defaultModel
-        if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
+        if draft.preview == nil && active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
         let firstDraft = active == nil ? text : nil
-        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: draftReasoning))
+        switchTo(newSession(project))
         if let firstDraft, active?.project == project { text = firstDraft }
     }
 
     func switchTo(_ selection: Conversation) {
-        guard !checking, active?.id != selection.id else { return }
+        guard !checking, displayedChat?.id != selection.id else { return }
         let chat = chats.first { $0.id == selection.id } ?? selection
-        if provider != chat.provider {
-            guard !demo else { return }
-            provider = chat.provider
-            setupMessage = nil
-            refreshProviderStatus()
-        }
-        unsent.removeAll { $0.id == chat.id }
-        if let active, active.turns.isEmpty, !text.isEmpty || !files.isEmpty {
-            unsent.insert(active, at: 0)
+        guard chat.provider == provider || (!demo && !chat.turns.isEmpty) else { return }
+        if let active, active.turns.isEmpty, !text.isEmpty || !files.isEmpty || editing || active.reasoning != draftReasoning {
+            parked.insert(active, at: 0)
         } else if active?.turns.isEmpty != false {
             drafts[active?.id] = nil
         }
-        active = chat
+        openChat(chat)
         rememberSelection()
+    }
+
+    private func openChat(_ chat: Conversation) {
+        if let index = parked.firstIndex(where: {
+            $0.provider == provider && ($0.id == chat.id || drafts[$0.id]?.preview?.id == chat.id)
+        }) {
+            active = parked.remove(at: index)
+        } else if chat.provider == provider {
+            active = chat
+        } else {
+            active = newSession(chat.project)
+            draft.preview = chat
+        }
     }
 
     var canDeleteChat: Bool { canSave && !sending && !checking && task == nil }
@@ -403,8 +432,8 @@ final class Workspace: ObservableObject {
     @discardableResult
     func deleteChat(_ id: UUID) -> Bool {
         guard canDeleteChat else { return false }
-        if let index = unsent.firstIndex(where: { $0.id == id }) {
-            unsent.remove(at: index)
+        if let index = parked.firstIndex(where: { $0.id == id }) {
+            parked.remove(at: index)
             drafts[id] = nil
             return true
         }
@@ -415,9 +444,11 @@ final class Workspace: ObservableObject {
             notice = "대화를 삭제하지 못했어요. 최근 대화는 그대로 유지했어요."
             return false
         }
-        drafts[id] = nil
+        let deletingSelection = displayedChat?.id == id
+        parked.removeAll { drafts[$0.id]?.preview?.id == id }
+        drafts = drafts.filter { $0.key != id && $0.value.preview?.id != id }
         chats = remaining
-        if active?.id == id { resetDraft() }
+        if deletingSelection { resetDraft() }
         return true
     }
 
@@ -502,6 +533,11 @@ final class Workspace: ObservableObject {
         pending.record(Turn(.user, text: input, files: files.map(\.path)))
         // Journal the exact UUID first. A crash or cancellation must never resume another conversation.
         guard persist(pending) else { return }
+        if draft.preview != nil {
+            draft.preview = nil
+            rememberSelection()
+        }
+        draft.previousProvider = nil
         files = []
         text = ""
         notice = nil

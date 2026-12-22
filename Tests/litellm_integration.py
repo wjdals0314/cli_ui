@@ -1,4 +1,4 @@
-"""Local end-to-end smoke test: python3 Tests/litellm_integration.py CLAUDE LITELLM [MODEL EFFORT]."""
+"""Local smoke test: python3 Tests/litellm_integration.py CLAUDE LITELLM [MODEL EFFORT [RESUME_MODEL]]."""
 import json
 import re
 import socket
@@ -58,8 +58,9 @@ class Upstream(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-def run(cli, litellm):
-    with tempfile.TemporaryDirectory(prefix="deck-proxy-test-") as root, HTTPServer(("127.0.0.1", 0), Upstream) as mock:
+def run(cli, litellm, root, resume=None):
+    session = resume or str(uuid.uuid4())
+    with HTTPServer(("127.0.0.1", 0), Upstream) as mock:
         threading.Thread(target=mock.serve_forever, daemon=True).start()
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
@@ -124,16 +125,18 @@ def run(cli, litellm):
                         "--mcp-config", '{"mcpServers":{}}', "--setting-sources", "", "--settings",
                         '{"disableAllHooks":true,"enabledPlugins":{},"autoMemoryEnabled":false}',
                         "--system-prompt", "You are a read-only coding assistant.",
-                        "--model", MODEL, "--session-id", str(uuid.uuid4())]
+                        "--model", MODEL, "--resume" if resume else "--session-id", session]
                 result = subprocess.run([cli, *args], env=env, cwd=root, encoding="utf-8", capture_output=True,
                                         input=json.dumps({"question": "안녕하세요", "files": []}), timeout=45)
                 assert result.returncode == 0, result.stdout[-1400:]
-                assert json.loads(result.stdout)["result"] == ANSWER, result.stdout[-1400:]
+                reply = json.loads(result.stdout)
+                assert reply["result"] == ANSWER and reply["session_id"] == session, result.stdout[-1400:]
                 assert any(
                     call[:3] == ("/v1/responses", MODEL, "Bearer fixture-openai-key")
                     and (not EFFORT or call[3] == EFFORT) for call in CALLS
                 ), CALLS
                 print(f"PASS: Claude Code → LiteLLM → mock Responses SSE ({MODEL}, {EFFORT})")
+                return session
             except BaseException:
                 log.flush()
                 log.seek(0)
@@ -149,4 +152,10 @@ def run(cli, litellm):
                     server.wait()
 
 if __name__ == "__main__":
-    run(*(str(Path(p).expanduser().absolute()) for p in sys.argv[1:3]))
+    binaries = [str(Path(p).expanduser().absolute()) for p in sys.argv[1:3]]
+    with tempfile.TemporaryDirectory(prefix="deck-proxy-test-") as root:
+        session = run(*binaries, root)
+        if len(sys.argv) > 5:
+            MODEL = sys.argv[5]
+            CALLS.clear()
+            run(*binaries, root, resume=session)
