@@ -134,11 +134,25 @@ enum DemoCheck {
         window.contentView = host
         window.setContentSize(NSSize(width: 900, height: 610))
         try await render(host, "router-chat")
+        let customModel = "openrouter/auto"
+        guard !restored.saveRouterModel(token), restored.active?.id == router.id,
+              restored.saveRouterModel(" " + customModel + " "), restored.active?.model == customModel,
+              restored.active?.id != router.id, restored.active?.turns.isEmpty == true,
+              restored.files.isEmpty, restored.text.isEmpty else { throw Failure.provider }
+        restored.text = "사용자 지정 모델"
+        try await send(restored)
+        let customID = restored.active?.id
+        restored.switchTo(router)
+        guard restored.modelLabel == router.model, restored.routerModel.id == customModel else { throw Failure.provider }
+        restored.start()
+        guard restored.active?.model == customModel else { throw Failure.provider }
+        let archived = try History(paths: paths).load()
+        guard archived.first(where: { $0.id == customID })?.model == customModel else { throw Failure.provider }
         await restored.connectRouter(token + "2")
         guard try keys.read() == token + "2", restored.active?.id != router.id else { throw Failure.provider }
         let reopened = workspace()
         await reopened.load()
-        guard reopened.active == nil, reopened.provider == .openRouter, reopened.chats.count == 2
+        guard reopened.active == nil, reopened.provider == .openRouter, reopened.chats.count == 3, reopened.routerModel.id == customModel
         else { throw Failure.provider }
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
@@ -146,7 +160,7 @@ enum DemoCheck {
         restored.text = "다시 Console에서"
         try await send(restored)
         guard restored.active?.id == first.id, restored.active?.turns.last?.text == "Claude Console 재개",
-              restored.chats.count == 2 else { throw Failure.provider }
+              restored.chats.count == 3 else { throw Failure.provider }
     }
 
     private static func checkSetup(_ paths: DeckPaths) async throws {

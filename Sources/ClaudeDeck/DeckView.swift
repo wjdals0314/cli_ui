@@ -129,11 +129,13 @@ struct DeckView: View {
             if !state.demo {
                 Button { state.setup = true } label: {
                     HStack(spacing: 5) {
-                        Text(state.provider.title + " · " + state.provider.modelTitle)
+                        Text(state.provider.title + " · " + state.modelLabel)
                         Image(systemName: "chevron.down").font(.caption2)
                     }.fixedSize()
                 }.buttonStyle(.plain).font(.callout).disabled(state.sending)
-                    .help(state.provider.model)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(state.modelLabel)
             }
             Label(state.demo ? "모의 응답" : "읽기 전용", systemImage: "lock")
                 .font(.caption.weight(.medium)).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)

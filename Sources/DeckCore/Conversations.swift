@@ -6,8 +6,26 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
 
     public var id: String { rawValue }
     public var title: String { self == .console ? "Claude Console" : "OpenRouter" }
-    public var model: String { self == .console ? "default" : "anthropic/claude-sonnet-5[1m]" }
-    public var modelTitle: String { self == .console ? "CLI 기본 모델" : "Claude Sonnet 5" }
+    public var model: String { self == .console ? "default" : RouterModel.defaultModel.id }
+
+    func accepts(model: String) -> Bool {
+        self == .console ? model == self.model : RouterModel(model) != nil
+    }
+}
+
+public struct RouterModel: Equatable, Sendable {
+    public let id: String
+    public static let defaultModel = RouterModel(knownID: "anthropic/claude-sonnet-5[1m]")
+
+    private init(knownID: String) { id = knownID }
+
+    public init?(_ id: String) {
+        // Accept an OpenRouter slug, an optional routing variant and Claude Code's 1M modifier.
+        let pattern = #"\A[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?(?:\[1m\])?\z"#
+        guard id.utf8.count <= 160, !RouterKey.resemblesKey(id),
+              id.range(of: pattern, options: .regularExpression) != nil else { return nil }
+        self.id = id
+    }
 }
 
 public struct Turn: Codable, Identifiable, Sendable {
@@ -39,11 +57,11 @@ public struct Conversation: Codable, Identifiable, Sendable {
     }
     public var interrupted: Bool { turns.last?.role == .user }
 
-    public init(project: ProjectFolder, provider: ChatProvider = .console) {
+    public init(project: ProjectFolder, provider: ChatProvider = .console, routerModel: RouterModel = .defaultModel) {
         id = UUID()
         self.project = project
         self.provider = provider
-        model = provider.model
+        model = provider == .openRouter ? routerModel.id : provider.model
     }
 
     private enum CodingKeys: String, CodingKey { case id, project, provider, model, turns, updated }
@@ -61,7 +79,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
         } else {
             provider = try record.decode(ChatProvider.self, forKey: .provider)
             model = try record.decode(String.self, forKey: .model)
-            guard model == provider.model else { throw DeckError.archive }
+            guard provider.accepts(model: model) else { throw DeckError.archive }
         }
     }
 

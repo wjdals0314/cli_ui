@@ -38,7 +38,7 @@ swift run ClaudeDeck
 2. **키 저장됨**은 이 Mac의 Apple 키체인에 저장됐다는 의미입니다. 별도의 유료 시험 요청은 보내지 않습니다. 실제 키 유효성, 크레딧 및 모델 사용 권한은 첫 질문을 전송할 때 확인됩니다. OpenRouter 사용료가 발생할 수 있습니다.
 3. 키를 바꾸려면 새 값을 입력하고 **키 교체**를 누르세요. **키 삭제**는 확인 후 이 앱의 키체인 항목만 지웁니다. OpenRouter에서 발급한 키 자체를 폐기하려면 발급 페이지를 사용하세요. 키 교체·삭제 시 새 대화가 열립니다.
 
-[OpenRouter 공식 가이드](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration)에 따라 기본 모델을 `anthropic/claude-sonnet-5[1m]`으로 고정하고 CLI의 Sonnet 역할로 요청합니다. 현재 이 조합만 지원합니다. OpenRouter는 Anthropic이 직접 제공하는 경로에서만 Claude Code 호환성을 보장합니다. OpenRouter 내부의 추론 제공업체 선택과 장애 시 라우팅은 [OpenRouter의 설정](https://openrouter.ai/settings/privacy)에 따릅니다. Anthropic만 사용해야 한다면 OpenRouter에서 해당 경로만 허용하세요.
+[OpenRouter 공식 가이드](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration)에 따라 기본값은 `anthropic/claude-sonnet-5[1m]`입니다. **시작 설정 → OpenRouter → OpenRouter 모델 ID**에서 [OpenRouter 모델 목록](https://openrouter.ai/models)의 `제공자/모델` ID를 복사하고 **모델 저장**을 누르면, 선택한 모델로 새 대화를 시작합니다. 기존 대화의 모델은 바뀌지 않습니다. 저장 시에는 ID 형식만 검사하며 실제 호환성과 접근 권한은 첫 전송 결과로 확인할 수 있습니다. OpenRouter는 Anthropic이 직접 제공하는 경로에서만 Claude Code 호환성을 보장합니다. OpenRouter 내부의 추론 제공업체 선택과 장애 시 라우팅은 [OpenRouter의 설정](https://openrouter.ai/settings/privacy)에 따릅니다. Anthropic만 사용해야 한다면 OpenRouter에서 해당 경로만 허용하세요.
 
 - OpenRouter 요청을 보낼 때만 전용 키체인 항목의 값을 가져옵니다. 자식 프로세스 환경에 `ANTHROPIC_AUTH_TOKEN`을 전달하고 `ANTHROPIC_API_KEY`는 명시적으로 비웁니다. `ANTHROPIC_BASE_URL`은 `https://openrouter.ai/api`로 고정합니다. CLI가 `/v1/messages`를 붙여 직접 호출하며 별도 프록시는 필요하지 않습니다.
 - 키는 셸 설정, CLI 인수, 설치 스크립트, 대화 기록에 넣지 않습니다. 키처럼 보이는 내용은 전송과 답변 저장 단계에서 차단합니다. 질문, 파일, 오류 보고서에 키를 붙여 넣지 마세요.

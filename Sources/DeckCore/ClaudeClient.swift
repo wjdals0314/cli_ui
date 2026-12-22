@@ -107,7 +107,11 @@ public struct ClaudeClient: Responding {
             // Only this child's environment contains the bearer credential. Never build a login script with it.
             environment["ANTHROPIC_BASE_URL"] = "https://openrouter.ai/api"
             environment["ANTHROPIC_API_KEY"] = ""
-            environment["ANTHROPIC_DEFAULT_SONNET_MODEL"] = request.model
+            // Pin Claude Code's model roles so helper requests don't use unrelated defaults.
+            for role in ["SONNET", "OPUS", "HAIKU", "FABLE"] {
+                environment["ANTHROPIC_DEFAULT_\(role)_MODEL"] = request.model
+            }
+            environment["CLAUDE_CODE_SUBAGENT_MODEL"] = request.model
             environment["CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST"] = "1"
             environment["DISABLE_TELEMETRY"] = "1"
             environment["CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK"] = "1"

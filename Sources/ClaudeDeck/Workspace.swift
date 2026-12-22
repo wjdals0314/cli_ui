@@ -20,6 +20,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var canSave = true
     @Published private(set) var provider: ChatProvider = .console
     @Published private(set) var hasRouterKey = false
+    @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
     @Published var notice: String?
@@ -33,6 +34,7 @@ final class Workspace: ObservableObject {
     private let keys: any RouterKeyStore
     private let preferences: (any ChatPreferences)?
     private static let providerPreference = "ClaudeDeck.selectedProvider"
+    private static let routerModelPreference = "ClaudeDeck.openRouterModel"
     private static let chatPreference = "ClaudeDeck.selectedConversation"
     private var task: Task<Void, Never>?
     private var loaded = false
@@ -53,9 +55,29 @@ final class Workspace: ObservableObject {
     var cliReady: Bool { (try? installation?.executable()) != nil }
     var ready: Bool { demo || (cliReady && (provider == .console || hasRouterKey)) }
 
+    var modelLabel: String {
+        provider == .console ? "CLI 기본 모델" : (active?.model ?? routerModel.id)
+    }
+
+    @discardableResult
+    func saveRouterModel(_ value: String) -> Bool {
+        guard !demo, !sending, !checking, provider == .openRouter else { return false }
+        guard let model = RouterModel(value.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            setupMessage = "OpenRouter에 표시된 제공자/모델 ID를 입력해 주세요."
+            return false
+        }
+        let startsNewChat = active.map { $0.model != model.id } ?? false
+        routerModel = model
+        preferences?.set(model.id, forKey: Self.routerModelPreference)
+        if startsNewChat { resetDraft() }
+        setupMessage = startsNewChat ? "모델을 저장하고 새 대화를 열었어요. 이전 대화는 원래 모델로 유지됩니다." : "새 대화에 사용할 모델을 저장했어요."
+        return true
+    }
+
     func load() async {
         guard !loaded else { return }
         loaded = true
+        routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel
         do {
             chats = try archive.load()
             let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
@@ -101,7 +123,7 @@ final class Workspace: ObservableObject {
     }
 
     private func resetDraft() {
-        active = active.map { Conversation(project: $0.project, provider: provider) }
+        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel) }
         rememberSelection()
         files = []
         text = ""
@@ -159,8 +181,9 @@ final class Workspace: ObservableObject {
     func start(_ project: ProjectFolder? = nil) {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
-        if active?.turns.isEmpty == true && active?.project == project { return }
-        switchTo(Conversation(project: project, provider: provider))
+        let model = provider == .openRouter ? routerModel.id : provider.model
+        if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
+        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel))
     }
 
     func switchTo(_ chat: Conversation) {

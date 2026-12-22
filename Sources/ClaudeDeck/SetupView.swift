@@ -98,6 +98,7 @@ private struct RouterSettings: View {
     @ObservedObject var state: Workspace
     @ViewState private var draft = ""
     @ViewState private var confirmingDelete = false
+    @ViewState private var modelDraft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -109,7 +110,7 @@ private struct RouterSettings: View {
                 }
                 Link("키 발급", destination: URL(string: "https://openrouter.ai/settings/keys")!)
             }
-            Text("Claude 로그인 없이 Sonnet 5를 사용합니다. 질문과 첨부는 OpenRouter로 전송되며 크레딧이 차감될 수 있어요.")
+            Text("Claude 계정 로그인 없이 사용할 수 있어요. 질문과 첨부는 OpenRouter로 전송되며 크레딧이 차감될 수 있어요.")
                 .font(.callout).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
             HStack {
                 SecureField(state.hasRouterKey ? "교체할 새 키 입력" : "OpenRouter API 키 입력", text: $draft)
@@ -125,7 +126,24 @@ private struct RouterSettings: View {
             }
             Text(state.hasRouterKey ? "키를 교체하거나 삭제하면 새 대화가 열립니다." : "이 Mac의 키체인에 저장합니다. 첫 전송 전에는 키의 유효성을 확인하지 않아요.")
                 .font(.caption).foregroundStyle(Palette.quiet)
+            Divider().padding(.vertical, 3)
+            HStack {
+                Label("OpenRouter 모델 ID", systemImage: "cpu").font(.headline)
+                Spacer()
+                Link("모델 목록", destination: URL(string: "https://openrouter.ai/models")!)
+            }
+            HStack {
+                TextField("예: anthropic/claude-sonnet-5", text: $modelDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("OpenRouter 모델 ID")
+                Button("모델 저장") {
+                    if state.saveRouterModel(modelDraft) { modelDraft = state.routerModel.id }
+                }.disabled(modelDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text("모델을 바꾸면 새 대화가 열리고 작성 중인 질문과 첨부가 비워져요. 일부 모델은 Claude Code와 호환되지 않을 수 있어요.")
+                .font(.caption).foregroundStyle(Palette.quiet)
         }
+        .onAppear { modelDraft = state.routerModel.id }
         .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)
         .onDisappear { draft = "" }
