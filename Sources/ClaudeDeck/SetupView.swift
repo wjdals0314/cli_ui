@@ -160,7 +160,8 @@ private struct RouterSettings: View {
 private struct OpenAISettings: View {
     @ObservedObject var state: Workspace
     @ViewState private var draft = ""
-    @ViewState private var modelDraft = ""
+    @ViewState private var modelDraft = OpenAIModel.recommended.id
+    @ViewState private var effortDraft: OpenAIReasoning = .medium
     @ViewState private var confirmingInstall = false
     @ViewState private var confirmingDelete = false
 
@@ -204,14 +205,24 @@ private struct OpenAISettings: View {
                  : "Claude Code가 준비되면 여기서 한 번만 설치하세요. Python이 없으면 Homebrew가 필요해요. 터미널 명령은 필요 없어요.")
                 .font(.caption).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
             HStack {
-                TextField("OpenAI 모델 ID 예: gpt-5-mini", text: $modelDraft).textFieldStyle(.roundedBorder)
-                    .accessibilityLabel("OpenAI 모델 ID")
-                Button("모델 저장") {
-                    if state.saveOpenAIModel(modelDraft) { modelDraft = state.openAIModel }
-                }.disabled(modelDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Picker("모델", selection: $modelDraft) {
+                    ForEach(OpenAIModel.presets) { Text($0.title).tag($0.id) }
+                }
+                Picker("추론 강도", selection: $effortDraft) {
+                    ForEach((OpenAIModel.preset(modelDraft) ?? .recommended).efforts) {
+                        Text($0.title).tag($0)
+                    }
+                }
+                Button("저장") { state.saveOpenAIModel(modelDraft, reasoning: effortDraft) }
+                    .disabled(modelDraft == state.openAIModel && effortDraft == state.openAIReasoning)
             }
+            Text("모델이나 추론 강도를 바꾸면 새 대화부터 적용돼요.")
+                .font(.caption).foregroundStyle(Palette.quiet)
         }
-        .onAppear { modelDraft = state.openAIModel }
+        .onAppear { modelDraft = state.openAIModel; effortDraft = state.openAIReasoning }
+        .onChange(of: modelDraft) {
+            if OpenAIModel.preset(modelDraft)?.efforts.contains(effortDraft) != true { effortDraft = .medium }
+        }
         .onDisappear { draft = "" }
         .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)

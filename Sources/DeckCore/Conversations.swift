@@ -9,7 +9,7 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
         switch self { case .console: return "Claude Console"; case .openRouter: return "OpenRouter"; case .openAI: return "OpenAI" }
     }
     public var model: String {
-        switch self { case .console: return "default"; case .openRouter: return RouterModel.defaultModel.id; case .openAI: return "gpt-5-mini" }
+        switch self { case .console: return "default"; case .openRouter: return RouterModel.defaultModel.id; case .openAI: return OpenAIModel.recommended.id }
     }
 
     func accepts(model: String) -> Bool {
@@ -19,6 +19,38 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
         case .openAI: return OpenAIKey.acceptsModel(model)
         }
     }
+}
+
+public enum OpenAIReasoning: String, Codable, CaseIterable, Identifiable, Sendable {
+    case none, low, medium, high, xhigh, max
+
+    public var id: String { rawValue }
+    public var title: String {
+        switch self {
+        case .none: return "끄기"
+        case .low: return "낮음"
+        case .medium: return "보통"
+        case .high: return "높음"
+        case .xhigh: return "매우 높음"
+        case .max: return "최대"
+        }
+    }
+}
+
+public struct OpenAIModel: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let allowsNone: Bool
+    public var efforts: [OpenAIReasoning] { OpenAIReasoning.allCases.filter { allowsNone || $0 != .none } }
+
+    public static let presets: [Self] = [
+        .init(id: "gpt-6.3-astra", title: "GPT-6.3 Astra", allowsNone: false),
+        .init(id: "gpt-6.2-sol", title: "GPT-6.2 Sol", allowsNone: false),
+        .init(id: "gpt-6.1-terra", title: "GPT-6.1 Terra", allowsNone: true),
+        .init(id: "gpt-6-luna", title: "GPT-6 Luna", allowsNone: true)
+    ]
+    public static let recommended = presets[1]
+    public static func preset(_ id: String) -> Self? { presets.first { $0.id == id } }
 }
 
 public struct RouterModel: Equatable, Sendable {
@@ -57,6 +89,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
     public let project: ProjectFolder
     public let provider: ChatProvider
     public let model: String
+    public let reasoning: OpenAIReasoning?
     public private(set) var turns: [Turn] = []
     public private(set) var updated = Date()
     public var title: String {
@@ -65,7 +98,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
     }
     public var interrupted: Bool { turns.last?.role == .user }
 
-    public init(project: ProjectFolder, provider: ChatProvider = .console, routerModel: RouterModel = .defaultModel, openAIModel: String? = nil) {
+    public init(project: ProjectFolder, provider: ChatProvider = .console, routerModel: RouterModel = .defaultModel, openAIModel: String? = nil, reasoning: OpenAIReasoning? = nil) {
         id = UUID()
         self.project = project
         self.provider = provider
@@ -74,9 +107,14 @@ public struct Conversation: Codable, Identifiable, Sendable {
         case .openRouter: model = routerModel.id
         case .openAI: model = openAIModel.flatMap { OpenAIKey.acceptsModel($0) ? $0 : nil } ?? provider.model
         }
+        if provider == .openAI, let preset = OpenAIModel.preset(model) {
+            self.reasoning = reasoning.flatMap { preset.efforts.contains($0) ? $0 : nil } ?? .medium
+        } else {
+            self.reasoning = nil
+        }
     }
 
-    private enum CodingKeys: String, CodingKey { case id, project, provider, model, turns, updated }
+    private enum CodingKeys: String, CodingKey { case id, project, provider, model, reasoning, turns, updated }
 
     public init(from decoder: Decoder) throws {
         let record = try decoder.container(keyedBy: CodingKeys.self)
@@ -92,6 +130,11 @@ public struct Conversation: Codable, Identifiable, Sendable {
             provider = try record.decode(ChatProvider.self, forKey: .provider)
             model = try record.decode(String.self, forKey: .model)
             guard provider.accepts(model: model) else { throw DeckError.archive }
+        }
+        reasoning = try record.decodeIfPresent(OpenAIReasoning.self, forKey: .reasoning)
+        if let reasoning {
+            guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(reasoning) == true
+            else { throw DeckError.archive }
         }
     }
 

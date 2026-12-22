@@ -1,5 +1,6 @@
-"""Local end-to-end smoke test: python3 Tests/litellm_integration.py CLAUDE LITELLM."""
+"""Local end-to-end smoke test: python3 Tests/litellm_integration.py CLAUDE LITELLM [MODEL EFFORT]."""
 import json
+import re
 import socket
 import subprocess
 import sys
@@ -12,7 +13,8 @@ import uuid
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
-MODEL = "gpt-5-mini"
+MODEL = sys.argv[3] if len(sys.argv) > 3 else "gpt-5-mini"
+EFFORT = sys.argv[4] if len(sys.argv) > 4 else None
 ANSWER = "로컬 OpenAI 모의 응답"
 CALLS = []
 
@@ -22,7 +24,8 @@ class Upstream(BaseHTTPRequestHandler):
 
     def do_POST(self):
         data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        CALLS.append((self.path, data.get("model"), self.headers.get("Authorization")))
+        CALLS.append((self.path, data.get("model"), self.headers.get("Authorization"),
+                      (data.get("reasoning") or {}).get("effort")))
         if self.path != "/v1/responses" or self.headers.get("Authorization") != "Bearer fixture-openai-key":
             self.send_error(400)
             return
@@ -71,6 +74,21 @@ def run(cli, litellm):
             "general_settings": {"master_key": "os.environ/DECK_LITELLM_TOKEN", "disable_spend_logs": True,
                                  "disable_error_logs": True, "disable_reset_budget": True},
             "litellm_settings": {"drop_params": True, "telemetry": False, "num_retries": 0, "set_verbose": False}}
+        if EFFORT:
+            source = (Path(__file__).resolve().parents[1] / "Sources/DeckCore/LiteLLM.swift").read_text()
+            hook = re.search(r'reasoningHook = #"""\n(.*?)\n"""#', source, re.S).group(1)
+            (Path(root) / "deck_reasoning.py").write_text(hook)
+            levels = ["low", "medium", "high", "xhigh", "max"]
+            allows_none = MODEL in ("gpt-6.1-terra", "gpt-6-luna")
+            config["model_list"][0]["model_info"] = {
+                "mode": "responses", "supports_reasoning": True, "supports_function_calling": True,
+                "reasoning_effort_levels": (["none"] if allows_none else []) + levels,
+                "supports_none_reasoning_effort": allows_none,
+                **{f"supports_{level}_reasoning_effort": True for level in levels},
+            }
+            config["model_list"][0]["litellm_params"]["reasoning_effort"] = EFFORT
+            config["litellm_settings"]["callbacks"] = ["deck_reasoning.handler"]
+            clean["DECK_REASONING_EFFORT"] = EFFORT
         path = Path(root) / "proxy.yaml"
         path.write_text(json.dumps(config))
         with open(Path(root) / "proxy.log", "w+") as log:
@@ -111,8 +129,11 @@ def run(cli, litellm):
                                         input=json.dumps({"question": "안녕하세요", "files": []}), timeout=45)
                 assert result.returncode == 0, result.stdout[-1400:]
                 assert json.loads(result.stdout)["result"] == ANSWER, result.stdout[-1400:]
-                assert ("/v1/responses", MODEL, "Bearer fixture-openai-key") in CALLS, CALLS
-                print("PASS: Claude Code → authenticated LiteLLM → mock OpenAI Responses SSE")
+                assert any(
+                    call[:3] == ("/v1/responses", MODEL, "Bearer fixture-openai-key")
+                    and (not EFFORT or call[3] == EFFORT) for call in CALLS
+                ), CALLS
+                print(f"PASS: Claude Code → LiteLLM → mock Responses SSE ({MODEL}, {EFFORT})")
             except BaseException:
                 log.flush()
                 log.seek(0)
@@ -128,4 +149,4 @@ def run(cli, litellm):
                     server.wait()
 
 if __name__ == "__main__":
-    run(*(str(Path(p).expanduser().absolute()) for p in sys.argv[1:]))
+    run(*(str(Path(p).expanduser().absolute()) for p in sys.argv[1:3]))

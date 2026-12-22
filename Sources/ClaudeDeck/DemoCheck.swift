@@ -142,7 +142,10 @@ enum DemoCheck {
         let saved = await state.connectOpenAI(openAIKey)
         guard !wrongAccepted, saved, !state.ready, state.hasOpenAIKey, !state.liteLLMInstalled,
               !routerKeys.contains(), try openAIKeys.read() == openAIKey,
-              !state.saveOpenAIModel(routerKey), state.saveOpenAIModel("gpt-5-mini-2025-08-07")
+              !state.saveOpenAIModel(routerKey, reasoning: .medium),
+              !state.saveOpenAIModel("gpt-6.3-astra", reasoning: .none),
+              state.saveOpenAIModel("gpt-6.1-terra", reasoning: .none),
+              state.saveOpenAIModel("gpt-6.3-astra", reasoning: .max)
         else { throw Failure.provider }
         let host = NSHostingView(rootView: SetupView(state: state))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
@@ -165,12 +168,12 @@ enum DemoCheck {
         state.text = "OpenAI 테스트"
         try await send(state)
         guard let savedChat = state.active, savedChat.provider == .openAI,
-              savedChat.model == "gpt-5-mini-2025-08-07", savedChat.turns.last?.text == "OpenAI 시작"
+              savedChat.model == "gpt-6.3-astra", savedChat.reasoning == .max, savedChat.turns.last?.text == "OpenAI 시작"
         else { throw Failure.provider }
         let reopened = workspace()
         await reopened.load()
         guard reopened.ready, reopened.active?.id == savedChat.id,
-              reopened.modelLabel == "gpt-5-mini-2025-08-07" else { throw Failure.provider }
+              reopened.modelLabel == "gpt-6.3-astra", reopened.openAIReasoning == .max else { throw Failure.provider }
         await reopened.deleteOpenAIKey()
         guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
         else { throw Failure.provider }

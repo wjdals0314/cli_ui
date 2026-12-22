@@ -149,7 +149,8 @@ struct DeckView: View {
             if !state.demo {
                 Button { state.setup = true } label: {
                     HStack(spacing: 5) {
-                        Text(state.provider.title + " · " + state.modelLabel)
+                        Text(state.provider.title + " · " + state.modelLabel
+                             + (state.active?.reasoning.map { " · " + $0.title } ?? ""))
                         Image(systemName: "chevron.down").font(.caption2)
                     }.fixedSize()
                 }.buttonStyle(.plain).font(.callout).disabled(state.sending)

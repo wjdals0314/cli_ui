@@ -66,7 +66,30 @@ public struct LiteLLMRuntime: Sendable {
         try Data(Self.version.utf8).write(to: folder.appendingPathComponent("ready"), options: .atomic)
     }
 
-    package func withGateway(model: String, key: String,
+    // The CLI's own effort takes priority over a deployment default. Normalize
+    // its Messages request at the authenticated local gateway before translation.
+    private static let reasoningHook = #"""
+from os import environ
+from litellm.integrations.custom_logger import CustomLogger
+
+class DeckReasoning(CustomLogger):
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+        if call_type == "anthropic_messages":
+            effort = environ["DECK_REASONING_EFFORT"]
+            output = dict(data.get("output_config") or {})
+            if effort == "none":
+                data["thinking"] = {"type": "disabled"}
+                output.pop("effort", None)
+            else:
+                data["thinking"] = {"type": "adaptive", "display": "omitted"}
+                output["effort"] = effort
+            data["output_config"] = output
+        return data
+
+handler = DeckReasoning()
+"""#
+
+    package func withGateway(model: String, reasoning: OpenAIReasoning? = nil, key: String,
                      run: (String, String) async throws -> String) async throws -> String {
         guard installed, OpenAIKey.acceptsModel(model) else { throw DeckError.liteLLMInstall }
         _ = try paths.directory(name)
@@ -81,15 +104,38 @@ public struct LiteLLMRuntime: Sendable {
         env["LITELLM_LOG"] = "ERROR"
         env["UI_DISABLED"] = "True"
         // JSON is valid YAML. Secrets are passed in a fresh child environment, never in the config.
+        var route: [String: Any] = [
+            "model": "openai/" + model, "api_key": "os.environ/OPENAI_API_KEY",
+            "api_base": "https://api.openai.com/v1", "num_retries": 0
+        ]
+        var gatewaySettings: [String: Any] = ["drop_params": true, "telemetry": false, "num_retries": 0,
+                                              "set_verbose": false, "request_timeout": 145]
+        var deployment: [String: Any] = ["model_name": model]
+        if let reasoning {
+            guard let preset = OpenAIModel.preset(model), preset.efforts.contains(reasoning)
+            else { throw DeckError.invalidInput }
+            deployment["model_info"] = [
+                "mode": "responses", "supports_reasoning": true, "supports_function_calling": true,
+                "reasoning_effort_levels": preset.efforts.map(\.rawValue),
+                "supports_none_reasoning_effort": preset.allowsNone,
+                "supports_low_reasoning_effort": true,
+                "supports_medium_reasoning_effort": true,
+                "supports_high_reasoning_effort": true,
+                "supports_xhigh_reasoning_effort": true,
+                "supports_max_reasoning_effort": true
+            ]
+            route["reasoning_effort"] = reasoning.rawValue
+            env["DECK_REASONING_EFFORT"] = reasoning.rawValue
+            try Data(Self.reasoningHook.utf8).write(to: work.root.appendingPathComponent("deck_reasoning.py"),
+                                                    options: .withoutOverwriting)
+            gatewaySettings["callbacks"] = ["deck_reasoning.handler"]
+        }
+        deployment["litellm_params"] = route
         let config: [String: Any] = [
-            "model_list": [["model_name": model, "litellm_params": [
-                "model": "openai/" + model, "api_key": "os.environ/OPENAI_API_KEY",
-                "api_base": "https://api.openai.com/v1", "num_retries": 0
-            ]]],
+            "model_list": [deployment],
             "general_settings": ["master_key": "os.environ/DECK_LITELLM_TOKEN", "disable_spend_logs": true,
                                   "disable_error_logs": true, "disable_reset_budget": true],
-            "litellm_settings": ["drop_params": true, "telemetry": false, "num_retries": 0,
-                                 "set_verbose": false, "request_timeout": 145]
+            "litellm_settings": gatewaySettings
         ]
         let configPath = work.root.appendingPathComponent("proxy.yaml")
         try JSONSerialization.data(withJSONObject: config).write(to: configPath, options: .withoutOverwriting)

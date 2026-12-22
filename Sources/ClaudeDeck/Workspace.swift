@@ -23,6 +23,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var hasOpenAIKey = false
     @Published private(set) var liteLLMInstalled = false
     @Published private(set) var openAIModel = ChatProvider.openAI.model
+    @Published private(set) var openAIReasoning: OpenAIReasoning = .medium
     @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
@@ -41,6 +42,7 @@ final class Workspace: ObservableObject {
     private static let providerPreference = "ClaudeDeck.selectedProvider"
     private static let routerModelPreference = "ClaudeDeck.openRouterModel"
     private static let openAIModelPreference = "ClaudeDeck.openAIModel"
+    private static let openAIReasoningPreference = "ClaudeDeck.openAIReasoning"
     private static let chatPreference = "ClaudeDeck.selectedConversation"
     private var task: Task<Void, Never>?
     private var loaded = false
@@ -82,19 +84,17 @@ final class Workspace: ObservableObject {
     }
 
     @discardableResult
-    func saveOpenAIModel(_ value: String) -> Bool {
-        guard !demo, !sending, !checking, provider == .openAI else { return false }
-        let model = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard OpenAIKey.acceptsModel(model) else {
-            setupMessage = "OpenAI 모델 ID를 확인해 주세요. 예: gpt-5-mini"
-            return false
-        }
-        let changed = active.map { $0.model != model } ?? false
-        openAIModel = model
-        preferences?.set(model, forKey: Self.openAIModelPreference)
+    func saveOpenAIModel(_ id: String, reasoning: OpenAIReasoning) -> Bool {
+        guard !demo, !sending, !checking, provider == .openAI,
+              let model = OpenAIModel.preset(id), model.efforts.contains(reasoning) else { return false }
+        let changed = active.map { $0.model != id || $0.reasoning != reasoning } ?? false
+        openAIModel = id
+        openAIReasoning = reasoning
+        preferences?.set(id, forKey: Self.openAIModelPreference)
+        preferences?.set(reasoning.rawValue, forKey: Self.openAIReasoningPreference)
         modelInfo = nil
         if changed { resetDraft() }
-        setupMessage = "새 대화에 사용할 OpenAI 모델을 저장했어요."
+        setupMessage = "새 대화에 사용할 모델과 추론 강도를 저장했어요."
         return true
     }
 
@@ -117,8 +117,12 @@ final class Workspace: ObservableObject {
     func load() async {
         guard !loaded else { return }
         loaded = true
-        if let model = preferences?.string(forKey: Self.openAIModelPreference), OpenAIKey.acceptsModel(model) {
-            openAIModel = model
+        if let id = preferences?.string(forKey: Self.openAIModelPreference), let model = OpenAIModel.preset(id) {
+            openAIModel = id
+            if let raw = preferences?.string(forKey: Self.openAIReasoningPreference),
+               let effort = OpenAIReasoning(rawValue: raw), model.efforts.contains(effort) {
+                openAIReasoning = effort
+            }
         }
         routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel
         do {
@@ -212,7 +216,7 @@ final class Workspace: ObservableObject {
     }
 
     private func resetDraft() {
-        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel) }
+        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning) }
         modelInfo = nil
         rememberSelection()
         files = []
@@ -272,9 +276,10 @@ final class Workspace: ObservableObject {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = defaultModel
-        if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
+        if active?.turns.isEmpty == true && active?.project == project && active?.model == model
+            && (provider != .openAI || active?.reasoning == openAIReasoning) { return }
         let firstDraft = active == nil ? text : nil
-        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel))
+        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning))
         if let firstDraft, active?.project == project { text = firstDraft }
     }
 

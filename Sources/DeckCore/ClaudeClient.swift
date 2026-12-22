@@ -5,6 +5,7 @@ public struct ClaudeRequest: Sendable {
     public let resuming: Bool
     public let provider: ChatProvider
     public let model: String
+    public let reasoning: OpenAIReasoning?
     public let project: ProjectFolder
     public let files: [Attachment]
     public let text: String
@@ -13,6 +14,7 @@ public struct ClaudeRequest: Sendable {
         id = chat.id
         provider = chat.provider
         model = chat.model
+        reasoning = chat.reasoning
         resuming = !chat.turns.isEmpty
         project = chat.project
         self.files = files
@@ -134,7 +136,7 @@ public struct ClaudeClient: Responding {
             guard try inspect().executable() == binary else { throw DeckError.unsupported }
             let input = try request.payload()
             // The real OpenAI credential goes to LiteLLM only. Claude receives an ephemeral loopback token.
-            return try await LiteLLMRuntime(paths: paths).withGateway(model: request.model, key: key) { base, token in
+            return try await LiteLLMRuntime(paths: paths).withGateway(model: request.model, reasoning: request.reasoning, key: key) { base, token in
                 var cliEnv = environment
                 cliEnv["ANTHROPIC_BASE_URL"] = base
                 cliEnv["ANTHROPIC_AUTH_TOKEN"] = token
