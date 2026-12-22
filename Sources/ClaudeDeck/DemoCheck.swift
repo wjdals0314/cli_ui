@@ -5,7 +5,7 @@ import SwiftUI
 // Explicit offline self-check for both SwiftPM and the packaged executable.
 @MainActor
 enum DemoCheck {
-    enum Failure: Error { case rendering, conversation, setup, provider }
+    enum Failure: Error { case rendering, conversation, setup, provider, typing }
 
     static func run() async throws {
         _ = NSApplication.shared
@@ -22,7 +22,7 @@ enum DemoCheck {
         let host = NSHostingView(rootView: DeckView(state: state))
         window.contentView = host
         try await render(host, "welcome")
-        try await send(state)
+        try await checkComposer(host, window: window, state: state)
         guard let saved = state.active, saved.id == first.id, saved.turns.count == 2, state.files.isEmpty
         else { throw Failure.conversation }
         state.start()
@@ -42,6 +42,36 @@ enum DemoCheck {
         window.setContentSize(NSSize(width: 900, height: 625))
         try await render(host, "resumed")
         window.orderOut(nil)
+    }
+
+    private static func checkComposer(_ host: NSView, window: NSWindow, state: Workspace) async throws {
+        func find(_ view: NSView) -> ComposerTextView? {
+            if let input = view as? ComposerTextView { return input }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        guard let input = find(host), input.isEditable else { throw Failure.typing }
+        state.text = ""
+        await Task.yield()
+        try await render(host, "empty-composer")
+        let insertionPoint = input.convert(NSPoint(x: 12, y: 12), to: host.superview)
+        guard host.hitTest(insertionPoint) === input, window.makeFirstResponder(input),
+              window.firstResponder === input else { throw Failure.typing }
+        input.insertText("한글 입력", replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard state.text == "한글 입력" else { throw Failure.typing }
+        func enter(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+            else { throw Failure.typing }
+            return event
+        }
+        input.keyDown(with: try enter(.shift))
+        guard state.text == "한글 입력\n", !state.sending else { throw Failure.typing }
+        input.insertText("두 번째 줄", replacementRange: NSRange(location: NSNotFound, length: 0))
+        input.keyDown(with: try enter([]))
+        for _ in 0..<100 where state.sending { try await Task.sleep(nanoseconds: 30_000_000) }
+        guard !state.sending, state.active?.turns.first?.text == "한글 입력\n두 번째 줄",
+              state.active?.turns.last?.role == .assistant, state.text.isEmpty else { throw Failure.typing }
     }
 
     private final class MockKeys: RouterKeyStore, @unchecked Sendable {
@@ -103,7 +133,7 @@ enum DemoCheck {
         state.preview(.console)
         guard state.setup, state.plan == nil, !state.sending, state.chats.count == 1 else { throw Failure.provider }
 
-        let setup = NSHostingView(rootView: SetupView(state: state, enterExample: {}).preferredColorScheme(.light))
+        let setup = NSHostingView(rootView: SetupView(state: state).preferredColorScheme(.light))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: setup.fittingSize),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = setup
@@ -167,7 +197,7 @@ enum DemoCheck {
         let state = Workspace(paths: paths, detectInstallation: { Installation(brew: nil, claude: nil) })
         await state.load()
         guard state.setup, !state.ready, state.plan == nil else { throw Failure.setup }
-        let host = NSHostingView(rootView: SetupView(state: state, enterExample: {}).preferredColorScheme(.light))
+        let host = NSHostingView(rootView: SetupView(state: state).preferredColorScheme(.light))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host

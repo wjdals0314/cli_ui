@@ -93,7 +93,7 @@ final class Workspace: ObservableObject {
             notice = DeckError.archive.localizedDescription
         }
         await refresh()
-        if !demo && (!ready || chats.isEmpty) { setup = true }
+        if !demo && !ready { setup = true }
     }
 
     func refresh() async {
@@ -183,7 +183,9 @@ final class Workspace: ObservableObject {
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = provider == .openRouter ? routerModel.id : provider.model
         if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
+        let firstDraft = active == nil ? text : nil
         switchTo(Conversation(project: project, provider: provider, routerModel: routerModel))
+        if let firstDraft, active?.project == project { text = firstDraft }
     }
 
     func switchTo(_ chat: Conversation) {

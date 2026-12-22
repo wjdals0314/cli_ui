@@ -24,33 +24,16 @@ enum Entry {
 struct ClaudeDeckApp: App {
     @NSApplicationDelegateAdaptor(DeckDelegate.self) private var delegate
     @StateObject private var workspace: Workspace
-    @ViewState private var example: Workspace?
 
     init() {
-        let demo = CommandLine.arguments.contains("--demo")
-        _workspace = StateObject(wrappedValue: demo ? Self.makeExample() : Workspace(paths: DeckPaths(), preferences: UserDefaults.standard))
-    }
-
-    private static func makeExample() -> Workspace {
-        let url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("DeckExample-\(UUID())", isDirectory: true)
-        return Workspace(paths: DeckPaths(root: url), demo: true)
+        _workspace = StateObject(wrappedValue: Workspace(paths: DeckPaths(), preferences: UserDefaults.standard))
     }
 
     var body: some Scene {
         Window("ClaudeDeck", id: "workspace") {
-            if let example {
-                DeckView(state: example, exitExample: { self.example = nil })
-                    .task { await example.load() }
-                    .onDisappear { example.stop() }
-            } else {
-                DeckView(state: workspace, enterExample: {
-                    workspace.setup = false
-                    example = Self.makeExample()
-                })
-                    .task { await workspace.load() }
-                    .onDisappear { workspace.stop() }
-            }
+            DeckView(state: workspace)
+                .task { await workspace.load() }
+                .onDisappear { workspace.stop() }
         }.defaultSize(width: 1180, height: 750)
     }
 }

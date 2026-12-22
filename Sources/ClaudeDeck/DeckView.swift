@@ -13,9 +13,7 @@ enum Palette {
 
 struct DeckView: View {
     @ObservedObject var state: Workspace
-    var enterExample: (() -> Void)? = nil
-    var exitExample: (() -> Void)? = nil
-    @FocusState private var focused: Bool
+    @ViewState private var focusRequest = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -36,7 +34,10 @@ struct DeckView: View {
         .frame(minWidth: 880, minHeight: 590)
         .preferredColorScheme(.light)
         .tint(Palette.rust)
-        .sheet(isPresented: $state.setup) { SetupView(state: state, enterExample: enterExample) }
+        .sheet(isPresented: $state.setup, onDismiss: { focusRequest += 1 }) { SetupView(state: state) }
+        .onChange(of: state.active?.id) {
+            if !state.setup { focusRequest += 1 }
+        }
     }
 
     private var sidebar: some View {
@@ -47,7 +48,7 @@ struct DeckView: View {
             }.padding(.leading, 4).padding(.bottom, 10)
             Button {
                 state.start()
-                focused = true
+                focusRequest += 1
             } label: {
                 HStack {
                     Image(systemName: "plus")
@@ -100,12 +101,6 @@ struct DeckView: View {
                 }
             }
             Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
-            if let exitExample {
-                Button(action: exitExample) {
-                    Label("예제 종료", systemImage: "arrow.uturn.left")
-                        .padding(.horizontal, 4).frame(height: 26).foregroundStyle(Palette.orange)
-                }.disabled(state.sending)
-            }
             Button { state.setup = true } label: {
                 HStack(spacing: 9) {
                     Circle().fill(state.ready ? Color.mint : Palette.orange).frame(width: 8, height: 8)
@@ -169,7 +164,7 @@ struct DeckView: View {
                                               "버그 원인 분석": "이 코드에서 버그가 생길 만한 부분과 원인을 찾아 줘."][ask]
                                     ?? "이 코드에 필요한 테스트 케이스를 제안해 줘."
                                 if state.files.isEmpty { state.chooseFiles() }
-                                focused = true
+                                focusRequest += 1
                             } label: {
                                 Text(ask).padding(.horizontal, 12).frame(height: 33)
                                     .background(.white, in: Capsule())
@@ -233,9 +228,15 @@ struct DeckView: View {
                             .accessibilityLabel("\(file.path) 첨부 해제").disabled(state.sending)
                     }.foregroundStyle(Palette.quiet)
                 }
-                TextField("Claude Code에 질문하기", text: $state.text, axis: .vertical)
-                    .textFieldStyle(.plain).lineLimit(1...6).font(.system(size: 15))
-                    .focused($focused).disabled(state.sending)
+                ZStack(alignment: .topLeading) {
+                    ChatInput(text: $state.text, editable: !state.sending, focusRequest: focusRequest, submit: state.send)
+                    if state.text.isEmpty {
+                        Text("Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
+                            .padding(.top, 5).padding(.leading, 6)
+                            .allowsHitTesting(false).accessibilityHidden(true)
+                    }
+                }
+                .frame(height: 70)
                 HStack {
                     Button { state.chooseFiles() } label: {
                         Label(state.files.isEmpty ? "코드 첨부" : "파일 다시 선택", systemImage: "paperclip")
@@ -243,7 +244,8 @@ struct DeckView: View {
                             .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
                     }.disabled(state.active == nil || state.sending)
                     Spacer()
-                    Text(state.sending ? "중지" : "⌘ ↵").font(.caption.monospaced()).foregroundStyle(Palette.quiet)
+                    Text(state.sending ? "중지" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
+                        .font(.caption).foregroundStyle(Palette.quiet)
                     Button { state.sending ? state.stop() : state.send() } label: {
                         Image(systemName: state.sending ? "stop.fill" : "arrow.up")
                             .font(.headline.bold()).frame(width: 36, height: 36)
@@ -256,7 +258,7 @@ struct DeckView: View {
                 }
             }
             .padding(16).buttonStyle(.plain).background(.white, in: RoundedRectangle(cornerRadius: 18))
-            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border).allowsHitTesting(false))
             .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
             Text(state.demo ? "예제 모드 · 네트워크 연결과 설치 없이 실행됩니다."
                  : "질문과 선택한 파일 전체를 \(state.provider.title)로 전송합니다. API 요금이 발생할 수 있어요.")
