@@ -155,12 +155,12 @@ struct DeckView: View {
             if !state.demo {
                 Button { state.setup = true } label: {
                     HStack(spacing: 5) {
-                        Text(state.provider.title + " · " + state.modelLabel)
+                        Text(verbatim: state.provider.title + " · " + state.modelLabel)
+                            .truncationMode(.middle)
                         Image(systemName: "chevron.down").font(.caption2)
-                    }.fixedSize()
+                    }.frame(maxWidth: 300, alignment: .trailing)
                 }.buttonStyle(.plain).font(.callout).disabled(state.sending)
                     .lineLimit(1)
-                    .truncationMode(.middle)
                     .help(state.provider == .console ? state.modelLabel : "다음 질문의 " + state.provider.title + " 요청 모델: " + state.modelLabel)
             }
             Label(state.demo ? "모의 응답" : (state.editing ? "코드 수정" : "검토"),
@@ -262,6 +262,7 @@ struct DeckView: View {
         } label: {
             Text(OpenAIModel.preset(state.modelLabel)?.title ?? state.modelLabel)
                 .font(.callout.weight(.medium))
+                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 135)
         }
         .menuStyle(.borderlessButton)
         .fixedSize()

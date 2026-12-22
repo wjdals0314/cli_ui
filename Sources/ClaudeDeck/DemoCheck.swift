@@ -104,12 +104,13 @@ enum DemoCheck {
               state.files.first?.text == approved.replacement else { throw Failure.conversation }
     }
 
+    private static func composer(in view: NSView) -> ComposerTextView? {
+        if let input = view as? ComposerTextView { return input }
+        return view.subviews.lazy.compactMap(composer(in:)).first
+    }
+
     private static func checkComposer(_ host: NSView, window: NSWindow, state: Workspace) async throws {
-        func find(_ view: NSView) -> ComposerTextView? {
-            if let input = view as? ComposerTextView { return input }
-            return view.subviews.lazy.compactMap(find).first
-        }
-        guard let input = find(host), input.isEditable else { throw Failure.typing }
+        guard let input = composer(in: host), input.isEditable else { throw Failure.typing }
         state.text = ""
         await Task.yield()
         try await render(host, "empty-composer")
@@ -526,6 +527,12 @@ enum DemoCheck {
         await reopened.load()
         guard reopened.active == nil, reopened.provider == .openRouter, reopened.chats.count == 3, reopened.routerModel.id == customModel
         else { throw Failure.provider }
+        window.setContentSize(NSSize(width: 880, height: 590))
+        guard restored.saveRouterModel("vendor/" + String(repeating: "m", count: 153)) else { throw Failure.provider }
+        try await render(host, "long-model")
+        guard let scroll = composer(in: host)?.enclosingScrollView else { throw Failure.rendering }
+        let frame = scroll.convert(scroll.bounds, to: host)
+        guard frame.minX >= 238, frame.maxX <= host.bounds.maxX, frame.width > 320 else { throw Failure.rendering }
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
         restored.switchTo(first)
