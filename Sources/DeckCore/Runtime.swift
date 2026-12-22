@@ -4,7 +4,7 @@ import Security
 
 public enum DeckError: LocalizedError {
     case unsafeDirectory, unsupported, unavailable, managed, badSession, invalidOutput
-    case invalidInput, archive, setupChanged
+    case invalidInput, archive, setupChanged, pastedKey, routerFailed
 
     public var errorDescription: String? {
         switch self {
@@ -13,7 +13,9 @@ public enum DeckError: LocalizedError {
         case .unavailable: return "설정에서 Claude Code 설치를 확인해 주세요."
         case .managed: return "관리형 Claude 설정이 감지되어 실행을 중단했어요. 관리자에게 문의해 주세요."
         case .badSession: return "응답의 세션 ID가 일치하지 않아 대화를 중단했어요. 다른 세션으로 전환하지 않아요."
-        case .invalidOutput: return "CLI 응답을 확인할 수 없어요. 공식 CLI 버전과 Console 인증 상태를 확인해 주세요."
+        case .invalidOutput: return "CLI 응답을 확인할 수 없어요. 공식 CLI 버전과 선택한 공급자의 인증 상태를 확인해 주세요."
+        case .pastedKey: return "API 키는 설정에만 입력해 주세요. 키가 포함된 질문이나 파일은 보낼 수 없어요."
+        case .routerFailed: return "OpenRouter 요청에 실패했어요. 키, 크레딧, 모델 접근 권한과 세션을 확인해 주세요. Console로 재전송하지 않았어요."
         case .invalidInput: return "질문 길이 또는 첨부 파일을 확인해 주세요."
         case .archive: return "대화 기록을 안전하게 열거나 저장할 수 없어요. 기존 기록은 유지됩니다."
         case .setupChanged: return "설치 상태가 바뀌었어요. 다시 확인한 뒤 진행해 주세요."
