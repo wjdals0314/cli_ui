@@ -24,7 +24,8 @@ public enum DeckError: LocalizedError {
 public struct DeckPaths: Sendable {
     public let root: URL
     public init(root: URL = URL.applicationSupportDirectory.appendingPathComponent("ClaudeDeck", isDirectory: true)) {
-        self.root = root
+        let alias = root.path.hasPrefix("/var/") || root.path.hasPrefix("/tmp/")
+        self.root = alias ? URL(fileURLWithPath: "/private" + root.path, isDirectory: true) : root
     }
 
     @discardableResult
