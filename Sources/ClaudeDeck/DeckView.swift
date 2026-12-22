@@ -13,6 +13,8 @@ enum Palette {
 
 struct DeckView: View {
     @ObservedObject var state: Workspace
+    var enterExample: (() -> Void)? = nil
+    var exitExample: (() -> Void)? = nil
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -34,7 +36,7 @@ struct DeckView: View {
         .frame(minWidth: 880, minHeight: 590)
         .preferredColorScheme(.light)
         .tint(Palette.rust)
-        .sheet(isPresented: $state.setup) { SetupView(state: state) }
+        .sheet(isPresented: $state.setup) { SetupView(state: state, enterExample: enterExample) }
     }
 
     private var sidebar: some View {
@@ -95,6 +97,12 @@ struct DeckView: View {
                 }
             }
             Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
+            if let exitExample {
+                Button(action: exitExample) {
+                    Label("예제 종료", systemImage: "arrow.uturn.left")
+                        .padding(.horizontal, 4).frame(height: 26).foregroundStyle(Palette.orange)
+                }.disabled(state.sending)
+            }
             Button { state.setup = true } label: {
                 HStack(spacing: 9) {
                     Circle().fill(state.ready ? Color.mint : Palette.orange).frame(width: 8, height: 8)

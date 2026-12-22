@@ -47,7 +47,7 @@ enum DemoCheck {
         let state = Workspace(paths: paths, detectInstallation: { Installation(brew: nil, claude: nil) })
         await state.load()
         guard state.setup, !state.ready, state.plan == nil else { throw Failure.setup }
-        let host = NSHostingView(rootView: SetupView(state: state).preferredColorScheme(.light))
+        let host = NSHostingView(rootView: SetupView(state: state, enterExample: {}).preferredColorScheme(.light))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host

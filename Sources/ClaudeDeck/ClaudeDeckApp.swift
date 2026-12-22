@@ -24,19 +24,33 @@ enum Entry {
 struct ClaudeDeckApp: App {
     @NSApplicationDelegateAdaptor(DeckDelegate.self) private var delegate
     @StateObject private var workspace: Workspace
+    @ViewState private var example: Workspace?
 
     init() {
         let demo = CommandLine.arguments.contains("--demo")
-        let paths = demo ? DeckPaths(root: FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-            .appendingPathComponent("DeckExample-\(UUID())", isDirectory: true)) : DeckPaths()
-        _workspace = StateObject(wrappedValue: Workspace(paths: paths, demo: demo))
+        _workspace = StateObject(wrappedValue: demo ? Self.makeExample() : Workspace(paths: DeckPaths()))
+    }
+
+    private static func makeExample() -> Workspace {
+        let url = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            .appendingPathComponent("DeckExample-\(UUID())", isDirectory: true)
+        return Workspace(paths: DeckPaths(root: url), demo: true)
     }
 
     var body: some Scene {
         Window("ClaudeDeck", id: "workspace") {
-            DeckView(state: workspace)
-                .task { await workspace.load() }
-                .onDisappear { workspace.stop() }
+            if let example {
+                DeckView(state: example, exitExample: { self.example = nil })
+                    .task { await example.load() }
+                    .onDisappear { example.stop() }
+            } else {
+                DeckView(state: workspace, enterExample: {
+                    workspace.setup = false
+                    example = Self.makeExample()
+                })
+                    .task { await workspace.load() }
+                    .onDisappear { workspace.stop() }
+            }
         }.defaultSize(width: 1180, height: 750)
     }
 }

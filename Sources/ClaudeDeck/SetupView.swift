@@ -3,6 +3,7 @@ import DeckCore
 
 struct SetupView: View {
     @ObservedObject var state: Workspace
+    var enterExample: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -52,6 +53,9 @@ struct SetupView: View {
                 HStack {
                     Link("공식 설치 안내", destination: SetupStep.claude.source)
                     Spacer()
+                    if !state.demo, let enterExample {
+                        Button("오프라인 예제 열기", action: enterExample).disabled(state.checking)
+                    }
                     Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction)
                 }
             }
