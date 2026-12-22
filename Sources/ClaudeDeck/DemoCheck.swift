@@ -336,10 +336,14 @@ enum DemoCheck {
         try Data("let sample = 1".utf8).write(to: file)
         try reopened.attach([file])
         try checkLocalModel(reopened)
-        guard reopened.saveOpenAIModel("gpt-6.1-terra"), reopened.active?.id == savedChat.id,
+        reopened.setup = true
+        guard reopened.saveOpenAIModel("gpt-6.1-terra"), reopened.setupMessage?.contains("Terra") == true,
+              reopened.active?.id == savedChat.id,
               reopened.text == "이어서", reopened.files.first?.path == file.lastPathComponent,
               reopened.selectedReasoning == .xhigh, reopened.active?.turns.first?.model == savedChat.model
         else { throw Failure.provider }
+        reopened.setup = false
+        guard reopened.setupMessage == nil else { throw Failure.setup }
         try await render(composer, "openai-effort-composer")
         guard composer.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua else { throw Failure.rendering }
         window.appearance = NSAppearance(named: .aqua)

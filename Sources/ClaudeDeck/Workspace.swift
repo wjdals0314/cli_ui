@@ -110,7 +110,14 @@ final class Workspace: ObservableObject {
     @Published private(set) var openAIModel = ChatProvider.openAI.model
     @Published private(set) var openAIReasoning: OpenAIReasoning?
     @Published private(set) var routerModel = RouterModel.defaultModel
-    @Published var setup = false
+    @Published var setup = false {
+        didSet {
+            if !setup {
+                setupMessage = nil
+                plan = nil
+            }
+        }
+    }
     @Published var plan: SetupPlan?
     @Published var setupMessage: String?
     let demo: Bool
@@ -227,7 +234,11 @@ final class Workspace: ObservableObject {
             updated[index] = chat
             do { try archive.save(updated); replySaveError = nil }
             catch {
-                guard appliedEdit else { notice = DeckError.archive.localizedDescription; return false }
+                guard appliedEdit else {
+                    if setup { setupMessage = DeckError.archive.localizedDescription }
+                    else { notice = DeckError.archive.localizedDescription }
+                    return false
+                }
                 replySaveError = "파일은 수정했지만 적용 결과를 대화 기록에 저장하지 못했어요."
             }
             chats = updated

@@ -69,7 +69,6 @@ struct SetupView: View {
         }
         .padding(22).frame(width: 560).background(Palette.canvas).foregroundStyle(Palette.ink)
         .interactiveDismissDisabled(state.checking)
-        .onDisappear { state.plan = nil }
     }
 
     private func row(_ step: SetupStep, name: String, icon: String, subtitle: String, _ info: Installation) -> some View {
