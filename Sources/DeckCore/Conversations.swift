@@ -12,6 +12,16 @@ public enum ChatProvider: String, Codable, Sendable, CaseIterable, Identifiable 
         switch self { case .console: return "default"; case .openRouter: return RouterModel.defaultModel.id; case .openAI: return OpenAIModel.recommended.id }
     }
 
+    public func reasoningOptions(for model: String) -> [OpenAIReasoning] {
+        if self == .openAI { return OpenAIModel.preset(model)?.efforts ?? [] }
+        return OpenAIReasoning.allCases.filter { $0 != .none }
+    }
+
+    public func defaultReasoning(for model: String) -> OpenAIReasoning? {
+        guard !reasoningOptions(for: model).isEmpty else { return nil }
+        return .high
+    }
+
     func accepts(model: String) -> Bool {
         switch self {
         case .console: return model == self.model
@@ -74,12 +84,21 @@ public struct Turn: Codable, Identifiable, Sendable {
     public let role: Role
     public let text: String
     public let files: [String]
+    public fileprivate(set) var model: String?
+    public fileprivate(set) var appliedFile: String?
 
     public init(_ role: Role, text: String, files: [String] = []) {
         id = UUID()
         self.role = role
         self.text = text
         self.files = files
+    }
+
+    public init(proposal: EditProposal) {
+        id = proposal.id
+        role = .assistant
+        text = "수정안 · " + proposal.summary
+        files = []
     }
 }
 
@@ -88,7 +107,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
     public let id: UUID
     public let project: ProjectFolder
     public let provider: ChatProvider
-    public let model: String
+    public private(set) var model: String
     public private(set) var reasoning: OpenAIReasoning?
     public private(set) var turns: [Turn] = []
     public private(set) var updated = Date()
@@ -108,9 +127,9 @@ public struct Conversation: Codable, Identifiable, Sendable {
         case .openAI: model = openAIModel.flatMap { OpenAIKey.acceptsModel($0) ? $0 : nil } ?? provider.model
         }
         if provider == .openAI, let preset = OpenAIModel.preset(model) {
-            self.reasoning = reasoning.flatMap { preset.efforts.contains($0) ? $0 : nil } ?? .medium
+            self.reasoning = reasoning.flatMap { preset.efforts.contains($0) ? $0 : nil }
         } else {
-            self.reasoning = nil
+            self.reasoning = reasoning.flatMap { provider.reasoningOptions(for: model).contains($0) ? $0 : nil }
         }
     }
 
@@ -131,23 +150,50 @@ public struct Conversation: Codable, Identifiable, Sendable {
             model = try record.decode(String.self, forKey: .model)
             guard provider.accepts(model: model) else { throw DeckError.archive }
         }
+        // Older archives had one model per conversation. Freeze it before any model switch.
+        for index in turns.indices {
+            if let saved = turns[index].model {
+                guard provider.accepts(model: saved) else { throw DeckError.archive }
+            } else {
+                turns[index].model = model
+            }
+        }
         reasoning = try record.decodeIfPresent(OpenAIReasoning.self, forKey: .reasoning)
         if let reasoning {
-            guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(reasoning) == true
+            guard provider.reasoningOptions(for: model).contains(reasoning)
             else { throw DeckError.archive }
         }
     }
 
     @discardableResult
-    public mutating func setReasoning(_ value: OpenAIReasoning) -> Bool {
-        guard provider == .openAI, OpenAIModel.preset(model)?.efforts.contains(value) == true else { return false }
+    public mutating func setOpenAIModel(_ id: String) -> Bool {
+        guard provider == .openAI, let preset = OpenAIModel.preset(id) else { return false }
+        model = id
+        if let reasoning, !preset.efforts.contains(reasoning) { self.reasoning = nil }
+        return true
+    }
+
+    @discardableResult
+    public mutating func setReasoning(_ value: OpenAIReasoning?) -> Bool {
+        let options = provider.reasoningOptions(for: model)
+        guard !options.isEmpty, value.map({ options.contains($0) }) ?? true else { return false }
         reasoning = value
         return true
     }
 
     public mutating func record(_ turn: Turn) {
+        var turn = turn
+        turn.model = model
         turns.append(turn)
         updated = Date()
+    }
+
+    public mutating func applyEdit(_ proposal: EditProposal) throws {
+        guard id == proposal.sessionID, let index = turns.indices.last,
+              turns[index].id == proposal.id, turns[index].role == .assistant,
+              turns[index].appliedFile == nil else { throw DeckError.invalidEdit }
+        try proposal.apply(in: project)
+        turns[index].appliedFile = proposal.original.path
     }
 }
 

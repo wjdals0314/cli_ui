@@ -6,15 +6,17 @@ public struct ClaudeRequest: Sendable {
     public let provider: ChatProvider
     public let model: String
     public let reasoning: OpenAIReasoning?
+    public let proposesEdit: Bool
     public let project: ProjectFolder
     public let files: [Attachment]
     public let text: String
 
-    public init(chat: Conversation, files: [Attachment], text: String) {
+    public init(chat: Conversation, files: [Attachment], text: String, proposesEdit: Bool = false) {
         id = chat.id
         provider = chat.provider
         model = chat.model
-        reasoning = chat.reasoning
+        reasoning = chat.reasoning ?? chat.provider.defaultReasoning(for: chat.model)
+        self.proposesEdit = proposesEdit
         resuming = !chat.turns.isEmpty
         project = chat.project
         self.files = files
@@ -27,12 +29,17 @@ public struct ClaudeRequest: Sendable {
               !files.contains(where: { RouterKey.resemblesKey($0.path) || RouterKey.resemblesKey($0.text) })
         else { throw DeckError.pastedKey }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              text.utf8.count <= 32_768, !text.utf8.contains(0), files.count <= 5,
+              text.utf8.count <= 32_768, !text.utf8.contains(0), files.count <= 5, (!proposesEdit || files.count == 1),
               Set(files.map(\.path)).count == files.count,
               files.reduce(0, { $0 + $1.text.utf8.count }) <= 128 * 1024 else { throw DeckError.invalidInput }
         try project.validate()
         try files.forEach { try $0.validate(in: project) }
-        let object: [String: Any] = ["question": text, "files": files.map { ["path": $0.path, "source": $0.text] }]
+        var object: [String: Any] = ["question": text, "files": files.map { ["path": $0.path, "source": $0.text] }]
+        if proposesEdit {
+            object["task"] = """
+            Return ONLY one JSON object containing string keys summary and replacement. Interpret the question as an edit request for the single attached file. summary explains the changes in the user's language; replacement is the full new UTF-8 file, including unchanged lines. Never include a path, shell command, markdown fence, or omitted sections. Do not claim to have applied the edit. The app requires explicit human approval for any write.
+            """
+        }
         let json = try JSONSerialization.data(withJSONObject: object, options: .sortedKeys)
         // A single JSON value on stdin, never CLI arguments, @-references, or a slash command.
         return Data(String(decoding: json, as: UTF8.self).replacingOccurrences(of: "@", with: "\\u0040").utf8)
@@ -59,6 +66,7 @@ public struct ClaudeRequest: Sendable {
             "--setting-sources", "", "--settings", settings, promptFlag, instructions
         ]
         if provider != .console { flags += ["--model", model] }
+        if provider != .openAI, let reasoning { flags += ["--effort", reasoning.rawValue] }
         return flags + [resuming ? "--resume" : "--session-id", id.uuidString.lowercased()]
     }
 

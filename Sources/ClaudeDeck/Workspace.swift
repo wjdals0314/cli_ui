@@ -12,25 +12,120 @@ extension UserDefaults: ChatPreferences {}
 @MainActor
 final class Workspace: ObservableObject {
     @Published private(set) var chats: [Conversation] = []
+    @Published private var parked: [Conversation] = []
+    var unsent: [Conversation] {
+        parked.filter { $0.provider == provider && drafts[$0.id]?.preview == nil }
+    }
+    private var draftNumber = 0
+    func sidebarTitle(_ chat: Conversation) -> String {
+        guard chat.turns.isEmpty, let number = drafts[chat.id]?.number else { return chat.title }
+        return "작성 중인 초안 \(number)"
+    }
+
+    func hasPendingEdit(for chat: Conversation) -> Bool {
+        chat.provider == provider && drafts[chat.id]?.pendingEdit != nil
+    }
+
+    func deletionNotice(_ chat: Conversation) -> String {
+        if chat.turns.isEmpty { return "‘\(sidebarTitle(chat))’의 입력 내용과 첨부 선택을 지웁니다. 복구할 수 없어요." }
+        let hasDraft = drafts.contains { id, value in
+            (id == chat.id || value.preview?.id == chat.id) &&
+                (!value.text.isEmpty || !value.files.isEmpty || value.pendingEdit != nil)
+        }
+        return "‘\(chat.title)’의 앱 기록을 삭제합니다. CLI 자체 기록은 그대로 남습니다."
+            + (hasDraft ? " 연결된 초안과 첨부 선택, 미승인 수정안도 지워집니다." : "")
+    }
+    // Only active can be submitted. History from another provider is for display only.
     @Published private(set) var active: Conversation?
-    @Published private(set) var files: [Attachment] = []
+    var displayedChat: Conversation? { draft.preview ?? active }
+    var sessionNotice: String? {
+        guard let previous = draft.preview?.provider ?? draft.previousProvider else { return nil }
+        return "\(provider.title)에서 새 세션을 시작합니다. \(previous.title)의 대화와 첨부는 전송하지 않습니다."
+    }
     @Published private(set) var installation: Installation?
-    @Published private(set) var sending = false
+    private struct Draft {
+        let cursor = ChatInput.Cursor()
+        var number: Int?
+        var preview: Conversation?
+        var previousProvider: ChatProvider?
+        var files: [Attachment] = []
+        var editing: Bool = false
+        var notice: String?
+        var modelInfo: String?
+        var text: String = ""
+        var pendingEdit: EditProposal?
+    }
+
+    // Drafts and unapproved edits live only in memory, keyed by their session.
+    @Published private var drafts: [UUID?: Draft] = [:]
+    @Published private var unassigned: [ChatProvider: Draft] = [:]
+    var hasUnassignedDraft: Bool { unassigned[provider] != nil }
+    private var draft: Draft {
+        get { drafts[active?.id] ?? Draft() }
+        set { drafts[active?.id] = newValue }
+    }
+    private(set) var files: [Attachment] {
+        get { draft.files }
+        set { draft.files = newValue }
+    }
+    private(set) var editing: Bool {
+        get { draft.editing }
+        set { draft.editing = newValue }
+    }
+    var notice: String? {
+        get { draft.notice }
+        set { draft.notice = newValue }
+    }
+    private(set) var modelInfo: String? {
+        get { draft.modelInfo }
+        set { draft.modelInfo = newValue }
+    }
+    var text: String {
+        get { draft.text }
+        set { draft.text = newValue }
+    }
+    var composerCursor: ChatInput.Cursor { draft.cursor }
+    var composerText: Binding<String> {
+        let id = active?.id
+        let source = provider
+        return Binding(get: { self.drafts[id]?.text ?? "" }, set: { value in
+            if self.active?.id == id && self.provider == source && !self.sendingHere { self.text = value }
+        })
+    }
+    var pendingEdit: EditProposal? {
+        get { draft.pendingEdit }
+        set { draft.pendingEdit = newValue }
+    }
+
+    @Published private(set) var sendingID: UUID?
+    var sending: Bool { sendingID != nil }
+    var sendingHere: Bool { sending && sendingID == active?.id }
+    var runningChat: Conversation? {
+        guard let sendingID else { return nil }
+        return chats.first { $0.id == sendingID }
+    }
+
     @Published private(set) var checking = false
-    @Published private(set) var canSave = true
+    @Published private(set) var historyUnavailable = false
+    @Published private(set) var replySaveError: String?
+    var canSave: Bool { !historyUnavailable && replySaveError == nil }
     @Published private(set) var provider: ChatProvider = .console
     @Published private(set) var hasRouterKey = false
     @Published private(set) var hasOpenAIKey = false
     @Published private(set) var liteLLMInstalled = false
     @Published private(set) var openAIModel = ChatProvider.openAI.model
-    @Published private(set) var openAIReasoning: OpenAIReasoning = .medium
+    @Published private(set) var openAIReasoning: OpenAIReasoning?
     @Published private(set) var routerModel = RouterModel.defaultModel
-    @Published var setup = false
+    @Published var setup = false {
+        didSet {
+            if !setup {
+                setupMessage = nil
+                plan = nil
+            }
+        }
+    }
     @Published var plan: SetupPlan?
-    @Published var notice: String?
-    @Published private(set) var modelInfo: String?
     @Published var setupMessage: String?
-    @Published var text = ""
     let demo: Bool
     let paths: DeckPaths
     private let client: any Responding
@@ -85,45 +180,73 @@ final class Workspace: ObservableObject {
 
     @discardableResult
     func saveOpenAIModel(_ id: String) -> Bool {
-        guard !demo, !sending, !checking, provider == .openAI, let model = OpenAIModel.preset(id)
+        guard !demo, !sending, !checking, canSave, provider == .openAI, let model = OpenAIModel.preset(id)
         else { return false }
-        let changed = active.map { $0.model != id } ?? false
+        if var chat = active, chat.model != id {
+            guard chat.setOpenAIModel(id), saveChanges(chat) else { return false }
+        }
         openAIModel = id
-        if !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(.medium) }
+        if let openAIReasoning, !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(nil) }
         preferences?.set(id, forKey: Self.openAIModelPreference)
         modelInfo = nil
-        if changed { resetDraft() }
-        setupMessage = "새 대화에 사용할 모델을 저장했어요."
+        if setup { setupMessage = "다음 질문부터 \(model.title)로 요청해요." }
         return true
     }
 
-    var activeOpenAIPreset: OpenAIModel? {
-        guard !demo, provider == .openAI else { return nil }
-        return OpenAIModel.preset(active?.model ?? openAIModel)
+    var reasoningOptions: [OpenAIReasoning] {
+        guard !demo else { return [] }
+        return provider.reasoningOptions(for: active?.model ?? defaultModel)
     }
 
-    var selectedReasoning: OpenAIReasoning {
-        if let active { return active.reasoning ?? .medium }
-        return openAIReasoning
+    var defaultReasoning: OpenAIReasoning? { provider.defaultReasoning(for: active?.model ?? defaultModel) }
+
+    var selectedReasoning: OpenAIReasoning? {
+        if let active { return active.reasoning ?? defaultReasoning }
+        return draftReasoning ?? defaultReasoning
     }
 
-    private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning) {
+    func reasoningTitle(_ effort: OpenAIReasoning) -> String {
+        effort.title + (effort == defaultReasoning ? " (Default)" : "")
+    }
+
+    private var providerDefaults: [ChatProvider: OpenAIReasoning] = [:]
+    private var draftReasoning: OpenAIReasoning? {
+        provider == .openAI ? openAIReasoning : providerDefaults[provider]
+    }
+
+    private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning?) {
         openAIReasoning = value
-        preferences?.set(value.rawValue, forKey: Self.openAIReasoningPreference)
+        preferences?.set(value?.rawValue ?? "default", forKey: Self.openAIReasoningPreference)
     }
 
     @discardableResult
-    func selectReasoning(_ value: OpenAIReasoning) -> Bool {
-        guard !sending, !checking, task == nil, canSave, activeOpenAIPreset?.efforts.contains(value) == true
+    func selectReasoning(_ value: OpenAIReasoning?) -> Bool {
+        let options = reasoningOptions
+        guard !sending, !checking, task == nil, canSave, !options.isEmpty, value.map({ options.contains($0) }) ?? true
         else { return false }
-        guard var chat = active else { setDefaultOpenAIReasoning(value); return true }
+        guard var chat = active else {
+            if provider == .openAI { setDefaultOpenAIReasoning(value) }
+            else { providerDefaults[provider] = value; objectWillChange.send() }
+            return true
+        }
         guard chat.reasoning != value else { return true }
         guard chat.setReasoning(value) else { return false }
+        return saveChanges(chat)
+    }
+
+    private func saveChanges(_ chat: Conversation, appliedEdit: Bool = false) -> Bool {
         if let index = chats.firstIndex(where: { $0.id == chat.id }) {
             var updated = chats
             updated[index] = chat
-            do { try archive.save(updated) }
-            catch { notice = DeckError.archive.localizedDescription; return false }
+            do { try archive.save(updated); replySaveError = nil }
+            catch {
+                guard appliedEdit else {
+                    if setup { setupMessage = DeckError.archive.localizedDescription }
+                    else { notice = DeckError.archive.localizedDescription }
+                    return false
+                }
+                replySaveError = "파일은 수정했지만 적용 결과를 대화 기록에 저장하지 못했어요."
+            }
             chats = updated
         }
         active = chat // Keep the exact session UUID, current draft and selected attachments.
@@ -141,7 +264,7 @@ final class Workspace: ObservableObject {
         routerModel = model
         modelInfo = nil
         preferences?.set(model.id, forKey: Self.routerModelPreference)
-        if startsNewChat { resetDraft() }
+        if startsNewChat { resetDraft(keepUnsent: true) }
         setupMessage = startsNewChat ? "모델을 저장하고 새 대화를 열었어요. 이전 대화는 원래 모델로 유지됩니다." : "새 대화에 사용할 모델을 저장했어요."
         return true
     }
@@ -151,25 +274,25 @@ final class Workspace: ObservableObject {
         loaded = true
         if let id = preferences?.string(forKey: Self.openAIModelPreference), let model = OpenAIModel.preset(id) {
             openAIModel = id
-            if let raw = preferences?.string(forKey: Self.openAIReasoningPreference),
-               let effort = OpenAIReasoning(rawValue: raw), model.efforts.contains(effort) {
-                openAIReasoning = effort
+            if let raw = preferences?.string(forKey: Self.openAIReasoningPreference) {
+                if raw == "default" { openAIReasoning = nil }
+                else if let effort = OpenAIReasoning(rawValue: raw), model.efforts.contains(effort) { openAIReasoning = effort }
             }
         }
         routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel
+        let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
         do {
             chats = try archive.load()
-            let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
             provider = preferred ?? chats.first?.provider ?? .console
             if let selection = preferences?.string(forKey: Self.chatPreference) {
-                active = chats.first { $0.id.uuidString == selection && $0.provider == provider }
+                if let chat = chats.first(where: { $0.id.uuidString == selection }) { openChat(chat) }
             } else {
                 active = chats.first?.provider == provider ? chats.first : nil
             }
             if demo && active == nil { try prepareExample() }
         } catch {
-            canSave = false
-            notice = DeckError.archive.localizedDescription
+            provider = preferred ?? .console
+            historyUnavailable = true
         }
         await refresh()
         if !demo && !ready { setup = true }
@@ -242,25 +365,33 @@ final class Workspace: ObservableObject {
         guard !demo, !sending, !checking, provider != value else { return }
         plan = nil
         setupMessage = nil
+        let previous = provider
+        parkDraft()
         provider = value
-        resetDraft()
+        preferences?.set(value.rawValue, forKey: Self.providerPreference)
+        active = active.map { newSession($0.project) }
+        if active == nil { drafts[nil] = unassigned.removeValue(forKey: value) }
+        draft.previousProvider = previous
+        rememberSelection()
         refreshProviderStatus()
     }
 
-    private func resetDraft() {
-        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning) }
-        modelInfo = nil
+    private func newSession(_ project: ProjectFolder) -> Conversation {
+        Conversation(project: project, provider: provider, routerModel: routerModel,
+                     openAIModel: openAIModel, reasoning: draftReasoning)
+    }
+
+    private func resetDraft(keepUnsent: Bool = false) {
+        if keepUnsent { parkDraft() }
+        else if active?.turns.isEmpty != false { drafts[active?.id] = nil }
+        active = active.map { newSession($0.project) }
         rememberSelection()
-        files = []
-        text = ""
-        notice = nil
     }
 
     private func rememberSelection() {
         // An unsent chat is not in History. Keep it unselected after restarting instead of
         // silently reopening the previous session with a replacement credential.
-        preferences?.set(provider.rawValue, forKey: Self.providerPreference)
-        preferences?.set(active?.id.uuidString ?? "new", forKey: Self.chatPreference)
+        preferences?.set(displayedChat?.id.uuidString ?? "new", forKey: Self.chatPreference)
     }
 
     // A connection here is local. Authentication happens only on an explicit Send.
@@ -305,49 +436,98 @@ final class Workspace: ObservableObject {
     }
 
     func start(_ project: ProjectFolder? = nil) {
-        guard !sending else { return }
+        guard !checking else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = defaultModel
-        if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
-        let firstDraft = active == nil ? text : nil
-        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning))
-        if let firstDraft, active?.project == project { text = firstDraft }
+        if draft.preview == nil && active?.turns.isEmpty == true && active?.project == project &&
+            active?.model == model && text.isEmpty && files.isEmpty && !editing { return }
+        let session = newSession(project)
+        if active == nil {
+            // Only assigning a project explicitly may take the unassigned input into a session.
+            drafts[session.id] = drafts.removeValue(forKey: nil)
+            active = session
+            rememberSelection()
+        } else {
+            switchTo(session)
+        }
     }
 
-    func switchTo(_ chat: Conversation) {
-        guard !sending, !checking, active?.id != chat.id else { return }
-        if provider != chat.provider {
-            guard !demo else { return }
-            provider = chat.provider
-            setupMessage = nil
-            refreshProviderStatus()
-        }
-        active = chat
-        modelInfo = nil
+    func restoreUnassignedDraft() {
+        guard !checking, active != nil, let saved = unassigned.removeValue(forKey: provider) else { return }
+        parkDraft()
+        active = nil
+        drafts[nil] = saved
         rememberSelection()
-        files = []
-        text = ""
-        notice = nil
+    }
+
+    func switchTo(_ selection: Conversation) {
+        guard !checking, displayedChat?.id != selection.id else { return }
+        let chat = chats.first { $0.id == selection.id } ?? selection
+        guard chat.provider == provider || (!demo && !chat.turns.isEmpty) else { return }
+        parkDraft()
+        openChat(chat)
+        rememberSelection()
+    }
+
+    private func parkDraft() {
+        guard let active else {
+            if let saved = drafts.removeValue(forKey: nil), !saved.text.isEmpty {
+                unassigned[provider] = saved
+            }
+            return
+        }
+        guard active.turns.isEmpty else { return }
+        if !text.isEmpty || !files.isEmpty || editing || active.reasoning != draftReasoning {
+            if draft.number == nil {
+                draftNumber += 1
+                draft.number = draftNumber
+            }
+            parked.insert(active, at: 0)
+        } else {
+            drafts[active.id] = nil
+        }
+    }
+
+    private func openChat(_ chat: Conversation) {
+        if let index = parked.firstIndex(where: {
+            $0.provider == provider && ($0.id == chat.id || drafts[$0.id]?.preview?.id == chat.id)
+        }) {
+            active = parked.remove(at: index)
+        } else if chat.provider == provider {
+            active = chat
+        } else {
+            active = newSession(chat.project)
+            draft.preview = chat
+        }
     }
 
     var canDeleteChat: Bool { canSave && !sending && !checking && task == nil }
 
     @discardableResult
     func deleteChat(_ id: UUID) -> Bool {
-        guard canDeleteChat, chats.contains(where: { $0.id == id }) else { return false }
+        guard canDeleteChat else { return false }
+        if let index = parked.firstIndex(where: { $0.id == id }) {
+            parked.remove(at: index)
+            drafts[id] = nil
+            return true
+        }
+        guard chats.contains(where: { $0.id == id }) else { return false }
         let remaining = chats.filter { $0.id != id }
         do { try archive.save(remaining) }
         catch {
             notice = "대화를 삭제하지 못했어요. 최근 대화는 그대로 유지했어요."
             return false
         }
+        let deletingSelection = displayedChat?.id == id
+        parked.removeAll { drafts[$0.id]?.preview?.id == id }
+        drafts = drafts.filter { $0.key != id && $0.value.preview?.id != id }
         chats = remaining
-        if active?.id == id { resetDraft() }
+        if deletingSelection { resetDraft() }
         return true
     }
 
     func chooseFiles() {
-        guard !sending, let project = active?.project else { return }
+        guard !sendingHere, let project = active?.project else { return }
         do {
             if demo {
                 try attach([project.url.appendingPathComponent("Greeting.swift")])
@@ -369,77 +549,144 @@ final class Workspace: ObservableObject {
     }
 
     func attach(_ urls: [URL]) throws {
-        guard !sending, let project = active?.project else { throw DeckError.invalidInput }
+        guard !sendingHere, let project = active?.project else { throw DeckError.invalidInput }
         files = try project.select(urls)
     }
 
     func remove(_ attachment: Attachment) {
-        if !sending { files.removeAll { $0.id == attachment.id } }
+        if !sendingHere { files.removeAll { $0.id == attachment.id } }
+    }
+
+    func toggleEditing() {
+        guard !sendingHere, !checking, pendingEdit == nil else { return }
+        editing.toggle()
+        notice = nil
+    }
+
+    func applyEdit(_ proposal: EditProposal) {
+        guard !sendingHere, !checking, pendingEdit?.id == proposal.id,
+              var chat = active, chat.id == proposal.sessionID else { return }
+        do {
+            try chat.applyEdit(proposal)
+            pendingEdit = nil
+            _ = saveChanges(chat, appliedEdit: true)
+            notice = nil
+            // Reload the applied file so a follow-up edit uses the current snapshot.
+            files = (try? chat.project.select([chat.project.url.appendingPathComponent(proposal.original.path)])) ?? []
+        } catch {
+            pendingEdit = nil
+            notice = error.localizedDescription
+        }
     }
 
     var canAnswerModelLocally: Bool {
-        !demo && provider != .console && files.isEmpty
-            && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
+        !demo && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
+    }
+
+    var editFileNotice: String? {
+        guard editing, !sendingHere, !canAnswerModelLocally, files.count != 1 else { return nil }
+        return files.isEmpty ? "수정할 파일 한 개를 첨부해 주세요." : "파일 \(files.count)개가 선택됐어요. 수정할 파일 한 개만 남겨 주세요."
     }
 
     func send() {
-        guard !sending, !checking, task == nil else { return }
-        let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sending, !checking, task == nil, pendingEdit == nil else { return }
+        let originalText = text
+        let input = originalText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
         if canAnswerModelLocally {
-            // A local settings lookup is not a CLI turn and must not mark a new session as resumable.
+            // A settings lookup must never send the selected files or start a CLI session.
             modelInfo = provider.title + " 모델: " + modelLabel
             text = ""
             return
         }
-        guard canSave, let chat = active, chat.provider == provider else { return }
+        guard canSave, let chat = active, chat.provider == provider, editFileNotice == nil else { return }
         refreshProviderStatus()
         guard ready else { setup = true; return }
-        let request = ClaudeRequest(chat: chat, files: files, text: input)
+        let request = ClaudeRequest(chat: chat, files: files, text: input, proposesEdit: editing)
         do { _ = try request.payload() }
         catch { notice = error.localizedDescription; return }
         var pending = chat
         pending.record(Turn(.user, text: input, files: files.map(\.path)))
         // Journal the exact UUID first. A crash or cancellation must never resume another conversation.
-        guard persist(pending) else { return }
+        guard persist(pending, beforeSend: true) else { return }
+        if draft.preview != nil {
+            draft.preview = nil
+            rememberSelection()
+        }
+        draft.previousProvider = nil
         files = []
         text = ""
         notice = nil
         modelInfo = nil
-        sending = true
+        sendingID = request.id
         task = Task {
-            defer { sending = false; task = nil }
+            defer { sendingID = nil; task = nil }
             do {
                 let result = try await client.answer(request)
                 try Task.checkCancellation()
-                pending.record(Turn(.assistant, text: result))
-                _ = persist(pending)
-            } catch is CancellationError {
-                notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
-            } catch let error as RouterKeyError {
-                if provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
-                notice = error.localizedDescription
-                setupMessage = notice
-                setup = true
+                if request.proposesEdit {
+                    do {
+                        let change = try EditProposal(result: result, request: request)
+                        pending.record(Turn(proposal: change))
+                        persist(pending)
+                        drafts[request.id, default: Draft()].pendingEdit = change
+                    } catch {
+                        pending.record(Turn(.assistant, text: "적용할 수 있는 수정안을 받지 못했어요. 원본은 변경하지 않았습니다."))
+                        persist(pending)
+                        drafts[request.id, default: Draft()].notice = error.localizedDescription
+                    }
+                    drafts[request.id, default: Draft()].files = request.files
+                } else {
+                    pending.record(Turn(.assistant, text: result))
+                    persist(pending)
+                }
             } catch {
-                notice = error is DeckError || error is ProcessFailure
-                    ? error.localizedDescription : "요청을 완료하지 못했어요. CLI 설치와 첨부 파일을 확인해 주세요."
+                // The user may be composing in a different chat. Never restore into the visible draft.
+                var failed = drafts[request.id] ?? Draft()
+                failed.text = originalText
+                failed.files = request.files
+                if Task.isCancelled || error is CancellationError {
+                    failed.notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
+                } else if let error = error as? RouterKeyError {
+                    if request.provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
+                    failed.notice = error.localizedDescription
+                    if sendingHere {
+                        setupMessage = failed.notice
+                        setup = true
+                    }
+                } else {
+                    failed.notice = error is DeckError || error is ProcessFailure
+                        ? error.localizedDescription : "요청을 완료하지 못했어요. CLI 설치와 첨부 파일을 확인해 주세요."
+                }
+                drafts[request.id] = failed
             }
         }
     }
 
-    func stop() { task?.cancel() }
+    func stop() { if sendingHere { task?.cancel() } }
+    func cancelOnClose() { task?.cancel() }
 
-    private func persist(_ chat: Conversation) -> Bool {
-        chats.removeAll { $0.id == chat.id }
-        chats.insert(chat, at: 0)
-        active = chat
-        do { try archive.save(chats); return true }
+    @discardableResult
+    private func persist(_ chat: Conversation, beforeSend: Bool = false) -> Bool {
+        let updated = [chat] + chats.filter { $0.id != chat.id }
+        do { try archive.save(updated) }
         catch {
-            canSave = false
-            notice = DeckError.archive.localizedDescription
-            return false
+            if beforeSend {
+                notice = "기록을 저장할 수 없어 질문을 보내지 않았어요. 저장 공간과 권한을 확인한 뒤 다시 보내세요."
+                return false
+            }
+            // A reply already arrived. Keep it available for a local save without resending.
+            replySaveError = "답변을 저장하지 못했어요. 앱을 닫으면 답변이 사라집니다."
         }
+        chats = updated
+        if active?.id == chat.id { active = chat }
+        return canSave
+    }
+
+    func retryReplySave() {
+        guard replySaveError != nil, !historyUnavailable else { return }
+        do { try archive.save(chats); replySaveError = nil }
+        catch { replySaveError = "기록을 다시 저장하지 못했어요. 저장 공간과 권한을 확인해 주세요." }
     }
 
     func preview(_ step: SetupStep) {
@@ -481,6 +728,12 @@ private struct ExampleClient: Responding {
     func answer(_ request: ClaudeRequest) async throws -> String {
         _ = try request.payload()
         try await Task.sleep(nanoseconds: 300_000_000)
+        if request.proposesEdit {
+            return String(decoding: try JSONEncoder().encode([
+                "summary": "인사말을 한국어로 바꿉니다.",
+                "replacement": request.files[0].text.replacingOccurrences(of: "Hello", with: "안녕하세요")
+            ]), as: UTF8.self)
+        }
         let text = request.resuming ? "같은 예제 세션에서 이어서 답변했어요."
             : "greet 함수는 이름 앞에 Hello와 쉼표를 붙여요. 예를 들어 greet(\"Mina\")는 \"Hello, Mina\"를 반환합니다."
         let data = try JSONSerialization.data(withJSONObject: [
