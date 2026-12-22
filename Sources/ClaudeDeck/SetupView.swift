@@ -1,0 +1,142 @@
+import SwiftUI
+import DeckCore
+
+struct SetupView: View {
+    @ObservedObject var state: Workspace
+    var enterExample: (() -> Void)? = nil
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let plan = state.plan {
+                Text(plan.step.title).font(.title2.bold())
+                Text(plan.step.changes).fixedSize(horizontal: false, vertical: true)
+                Link(plan.step.source.absoluteString, destination: plan.step.source)
+                Text("터미널에서 실행할 명령").font(.headline)
+                ScrollView {
+                    Text(verbatim: plan.script).font(.system(size: 12, design: .monospaced))
+                        .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding()
+                }.frame(height: 158).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                Text("설치기의 확인과 macOS 인증은 직접 진행해 주세요. 앱은 비밀번호를 받지 않습니다.")
+                    .font(.callout).foregroundStyle(Palette.quiet)
+                HStack {
+                    Button("취소") { state.plan = nil }.keyboardShortcut(.cancelAction)
+                    Spacer()
+                    Button("승인하고 터미널에서 진행") { Task { await state.approve(plan) } }
+                        .buttonStyle(.borderedProminent).disabled(state.checking)
+                }
+            } else {
+                HStack {
+                    Text("시작 설정").font(.title2.bold())
+                    Spacer()
+                    if state.checking { ProgressView().controlSize(.small) }
+                    Button("다시 확인") { Task { await state.refresh() } }.disabled(state.checking || state.demo)
+                }
+                if state.demo {
+                    Text("예제 모드에서는 설치와 실제 인증을 실행하지 않습니다.").padding(.vertical, 18)
+                } else if let info = state.installation {
+                    Picker("공급자", selection: Binding(get: { state.provider }, set: state.selectProvider)) {
+                        ForEach(ChatProvider.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }.pickerStyle(.segmented).labelsHidden().disabled(state.checking)
+                    Text("공급자를 바꾸면 새 대화가 열리고 작성 중인 질문과 첨부가 비워집니다.")
+                        .font(.callout).foregroundStyle(Palette.quiet)
+                    row(.homebrew, name: "Homebrew", icon: "shippingbox", subtitle:
+                        info.brew?.path ?? (info.claude == nil ? "Claude Code 캐스크 설치에 필요" : "기존 CLI 사용 시 선택 사항"), info)
+                    row(.claude, name: "Claude Code CLI", icon: "terminal", subtitle:
+                        info.claude?.path ?? (info.rejected ? "공식 서명 확인 실패 · 실행 중단" : "Homebrew에서 설치"), info)
+                    if state.provider == .console {
+                        row(.console, name: "Claude Console", icon: "person.badge.key", subtitle:
+                            "전용 프로필로 인증 · 계정 상태는 조회하지 않아요", info)
+                        Text("터미널에서 인증을 마쳤다면 설정을 닫고 질문을 보내세요.")
+                            .font(.callout).foregroundStyle(Palette.quiet)
+                    } else {
+                        RouterSettings(state: state)
+                    }
+                    if info.managed { Text(DeckError.managed.localizedDescription).foregroundStyle(Palette.rust) }
+                }
+                if let notice = state.setupMessage {
+                    Text(notice).font(.callout).foregroundStyle(Palette.rust).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Link("공식 설치 안내", destination: SetupStep.claude.source)
+                    Spacer()
+                    if !state.demo, let enterExample {
+                        Button("오프라인 예제 열기", action: enterExample).disabled(state.checking)
+                    }
+                    Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction).disabled(state.checking)
+                }
+            }
+        }
+        .padding(22).frame(width: 560).background(Palette.cream).foregroundStyle(Palette.ink)
+        .interactiveDismissDisabled(state.checking)
+        .onDisappear { state.plan = nil }
+    }
+
+    private func row(_ step: SetupStep, name: String, icon: String, subtitle: String, _ info: Installation) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: icon).font(.title3).frame(width: 26).foregroundStyle(Palette.rust)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(name).font(.headline)
+                Text(subtitle).lineLimit(2).truncationMode(.middle).font(.caption)
+                    .help(subtitle).foregroundStyle(Palette.quiet)
+            }
+            Spacer(minLength: 3)
+            if step == .homebrew && info.brew != nil || step == .claude && info.claude != nil {
+                Label("설치됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+            } else {
+                Button(step == .console ? "인증 안내" : "설치 안내") { state.preview(step) }
+                    .disabled(!step.available(info) || state.checking)
+            }
+        }
+        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+private struct RouterSettings: View {
+    @ObservedObject var state: Workspace
+    @ViewState private var draft = ""
+    @ViewState private var confirmingDelete = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("OpenRouter API 키", systemImage: "key").font(.headline)
+                Spacer()
+                if state.hasRouterKey {
+                    Label("키 저장됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                }
+                Link("키 발급", destination: URL(string: "https://openrouter.ai/settings/keys")!)
+            }
+            Text("Claude 로그인 없이 Sonnet 5를 사용합니다. 질문과 첨부는 OpenRouter로 전송되며 크레딧이 차감될 수 있어요.")
+                .font(.callout).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                SecureField(state.hasRouterKey ? "교체할 새 키 입력" : "OpenRouter API 키 입력", text: $draft)
+                    .privacySensitive().textFieldStyle(.roundedBorder)
+                Button(state.hasRouterKey ? "키 교체" : "연결") {
+                    let value = draft
+                    draft = ""
+                    Task { await state.connectRouter(value) }
+                }.disabled(draft.isEmpty).buttonStyle(.borderedProminent)
+                if state.hasRouterKey {
+                    Button("키 삭제", role: .destructive) { confirmingDelete = true }
+                }
+            }
+            Text(state.hasRouterKey ? "키를 교체하거나 삭제하면 새 대화가 열립니다." : "이 Mac의 키체인에 저장합니다. 첫 전송 전에는 키의 유효성을 확인하지 않아요.")
+                .font(.caption).foregroundStyle(Palette.quiet)
+        }
+        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+        .disabled(state.checking)
+        .onDisappear { draft = "" }
+        .alert("OpenRouter 키를 삭제할까요?", isPresented: $confirmingDelete) {
+            Button("취소", role: .cancel) {}
+            Button("키 삭제", role: .destructive) {
+                draft = ""
+                Task { await state.deleteRouterKey() }
+            }
+        } message: {
+            Text("ClaudeDeck의 키체인 항목만 삭제합니다. 기존 대화와 Claude Console 인증은 유지됩니다.")
+        }
+    }
+}

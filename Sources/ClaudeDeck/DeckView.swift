@@ -1,0 +1,264 @@
+import SwiftUI
+import DeckCore
+
+enum Palette {
+    static let sidebar = Color(red: 0.11, green: 0.115, blue: 0.13)
+    static let orange = Color(red: 1, green: 0.65, blue: 0.43)
+    static let ink = Color(red: 0.16, green: 0.155, blue: 0.15)
+    static let cream = Color(red: 0.978, green: 0.974, blue: 0.96)
+    static let rust = Color(red: 0.65, green: 0.26, blue: 0.11)
+    static let quiet = Color(red: 0.39, green: 0.39, blue: 0.38)
+    static let border = Color.black.opacity(0.12)
+}
+
+struct DeckView: View {
+    @ObservedObject var state: Workspace
+    var enterExample: (() -> Void)? = nil
+    var exitExample: (() -> Void)? = nil
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 238)
+            VStack(spacing: 0) {
+                header
+                Divider()
+                if state.active?.turns.isEmpty != false {
+                    welcome.frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    messages
+                }
+                composer.frame(maxWidth: 760).padding(.horizontal, 26).padding(.bottom, 16)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .foregroundStyle(Palette.ink).background(Palette.cream)
+        }
+        .frame(minWidth: 880, minHeight: 590)
+        .preferredColorScheme(.light)
+        .tint(Palette.rust)
+        .sheet(isPresented: $state.setup) { SetupView(state: state, enterExample: enterExample) }
+    }
+
+    private var sidebar: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 10) {
+                Image(systemName: "terminal.fill").font(.title).foregroundStyle(Palette.orange)
+                Text("ClaudeDeck").font(.system(size: 18, weight: .semibold, design: .rounded))
+            }.padding(.leading, 4).padding(.bottom, 10)
+            Button {
+                state.start()
+                focused = true
+            } label: {
+                HStack {
+                    Image(systemName: "plus")
+                    Text("새 대화").fontWeight(.semibold)
+                    Spacer()
+                    Text("⌘ N").font(.caption.monospaced())
+                }
+                .padding(.horizontal, 13).frame(height: 40).foregroundStyle(Palette.ink)
+                .background(Palette.orange, in: RoundedRectangle(cornerRadius: 10))
+            }.disabled(state.sending).keyboardShortcut("n", modifiers: .command)
+            Text("프로젝트").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
+            Button { state.chooseProject() } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder").foregroundStyle(Palette.orange)
+                    Text(state.active?.project.url.lastPathComponent ?? "폴더 선택").lineLimit(1)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+                .padding(.horizontal, 13).frame(height: 42)
+                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9))
+            }
+            .disabled(state.sending || state.demo).help(state.active?.project.url.path ?? "폴더 선택")
+            Text("최근 대화").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
+            ScrollView {
+                LazyVStack(spacing: 5) {
+                    if state.chats.isEmpty {
+                        Text("첫 질문을 보내면 여기에 저장돼요.")
+                            .font(.caption).foregroundStyle(.white.opacity(0.57))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach(state.chats) { chat in
+                        Button { state.switchTo(chat) } label: {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(verbatim: chat.title).lineLimit(1).font(.body.weight(.medium))
+                                if !state.demo {
+                                    Text(chat.provider.title).font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
+                                }
+                                HStack {
+                                    Text(chat.project.url.lastPathComponent).lineLimit(1)
+                                    Spacer()
+                                    Text(chat.updated.formatted(.dateTime.locale(Locale(identifier: "ko_KR")).month().day())).fixedSize()
+                                }.font(.caption).foregroundStyle(.white.opacity(0.65))
+                            }
+                            .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.white.opacity(chat.id == state.active?.id ? 0.105 : 0),
+                                        in: RoundedRectangle(cornerRadius: 9))
+                            .contentShape(Rectangle())
+                        }.disabled(state.sending)
+                    }
+                }
+            }
+            Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
+            if let exitExample {
+                Button(action: exitExample) {
+                    Label("예제 종료", systemImage: "arrow.uturn.left")
+                        .padding(.horizontal, 4).frame(height: 26).foregroundStyle(Palette.orange)
+                }.disabled(state.sending)
+            }
+            Button { state.setup = true } label: {
+                HStack(spacing: 9) {
+                    Circle().fill(state.ready ? Color.mint : Palette.orange).frame(width: 8, height: 8)
+                    Text(state.demo ? "오프라인 예제" : (state.ready ? state.provider.title : "시작 설정"))
+                    Spacer()
+                    Image(systemName: "gearshape")
+                }.padding(.horizontal, 4).frame(height: 32).contentShape(Rectangle())
+            }
+            .accessibilityLabel("설치 및 인증 설정").disabled(state.sending)
+        }
+        .padding(.horizontal, 16).padding(.vertical, 22).background(Palette.sidebar)
+        .buttonStyle(.plain).foregroundStyle(.white)
+    }
+
+    private var header: some View {
+        HStack(spacing: 9) {
+            Text(state.active?.project.url.lastPathComponent ?? "워크스페이스").foregroundStyle(Palette.quiet)
+            Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Palette.quiet)
+            Text(state.active?.title ?? "새 대화").fontWeight(.semibold)
+            Spacer(minLength: 6)
+            if !state.demo {
+                Button { state.setup = true } label: {
+                    HStack(spacing: 5) {
+                        Text(state.provider.title + " · " + state.provider.modelTitle)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.fixedSize()
+                }.buttonStyle(.plain).font(.callout).disabled(state.sending)
+                    .help(state.provider.model)
+            }
+            Label(state.demo ? "모의 응답" : "읽기 전용", systemImage: "lock")
+                .font(.caption.weight(.medium)).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
+                .background(.black.opacity(0.05), in: Capsule())
+        }
+        .lineLimit(1).padding(.horizontal, 26).frame(height: 60)
+    }
+
+    private var welcome: some View {
+        ViewThatFits(in: .vertical) {
+            VStack(spacing: 16) {
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
+                    .font(.system(size: 26, weight: .medium))
+                    .frame(width: 60, height: 60).foregroundStyle(Palette.rust)
+                    .background(Palette.orange.opacity(0.27), in: RoundedRectangle(cornerRadius: 18))
+                Text(state.active == nil ? "어떤 프로젝트를 살펴볼까요?" : "코드에서 궁금한 점을 물어보세요")
+                    .font(.system(size: 27, weight: .bold))
+                Text("직접 첨부한 코드만 읽고, 파일을 바꾸거나 명령을 실행하지 않아요.")
+                    .foregroundStyle(Palette.quiet)
+                if state.active == nil {
+                    Button { state.chooseProject() } label: {
+                        Label("프로젝트 선택", systemImage: "folder.badge.plus")
+                            .padding(.horizontal, 18).frame(height: 39)
+                            .foregroundStyle(.white).background(Palette.ink, in: RoundedRectangle(cornerRadius: 10))
+                    }.buttonStyle(.plain)
+                } else {
+                    HStack {
+                        ForEach(["함수 동작 설명", "버그 원인 분석", "테스트 케이스 제안"], id: \.self) { ask in
+                            Button {
+                                state.text = ["함수 동작 설명": "이 함수가 어떻게 동작하는지 설명해 줘.",
+                                              "버그 원인 분석": "이 코드에서 버그가 생길 만한 부분과 원인을 찾아 줘."][ask]
+                                    ?? "이 코드에 필요한 테스트 케이스를 제안해 줘."
+                                if state.files.isEmpty { state.chooseFiles() }
+                                focused = true
+                            } label: {
+                                Text(ask).padding(.horizontal, 12).frame(height: 33)
+                                    .background(.white, in: Capsule())
+                                    .overlay(Capsule().strokeBorder(Palette.border))
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(.top, 6)
+                }
+            }.fixedSize(horizontal: false, vertical: true)
+            Text("질문과 첨부 파일을 확인한 뒤 전송하세요.").foregroundStyle(Palette.quiet)
+        }
+    }
+
+    private var messages: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 26) {
+                    ForEach(state.active?.turns ?? []) { turn in
+                        if turn.role == .user {
+                            VStack(alignment: .leading, spacing: 7) {
+                                ForEach(turn.files, id: \.self) { path in
+                                    Label(path, systemImage: "paperclip").font(.caption.monospaced()).foregroundStyle(Palette.quiet)
+                                }
+                                Text(verbatim: turn.text).textSelection(.enabled)
+                            }.padding(15).background(.black.opacity(0.055), in: RoundedRectangle(cornerRadius: 15))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                        } else {
+                            VStack(alignment: .leading, spacing: 11) {
+                                Label(state.demo ? "Claude Code" : state.provider.title, systemImage: "terminal.fill")
+                                    .foregroundStyle(Palette.rust).fontWeight(.semibold)
+                                Text(verbatim: turn.text).textSelection(.enabled).lineSpacing(5)
+                            }
+                        }
+                    }
+                    if state.sending {
+                        HStack { ProgressView().controlSize(.small); Text("답변을 기다리고 있어요…") }
+                    } else if state.active?.interrupted == true {
+                        Text("답변을 받지 못했어요. 다음 요청은 이 세션으로만 재개해요. 세션이 없다면 새 대화를 시작하세요.")
+                            .font(.callout).foregroundStyle(Palette.rust)
+                    }
+                    Color.clear.frame(height: 1).id("bottom")
+                }
+                .frame(maxWidth: 760, alignment: .leading).padding(26).frame(maxWidth: .infinity)
+            }
+            .onChange(of: state.active?.turns.last?.id, initial: true) { proxy.scrollTo("bottom", anchor: .bottom) }
+        }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let error = state.notice {
+                Text(error).foregroundStyle(Palette.rust).font(.callout).textSelection(.enabled)
+            }
+            VStack(alignment: .leading, spacing: 12) {
+                ForEach(state.files) { file in
+                    HStack {
+                        Label(file.path, systemImage: "doc.text").font(.caption.monospaced())
+                            .lineLimit(1).truncationMode(.middle).help(file.path)
+                        Spacer()
+                        Button { state.remove(file) } label: { Image(systemName: "xmark.circle.fill") }
+                            .accessibilityLabel("\(file.path) 첨부 해제").disabled(state.sending)
+                    }.foregroundStyle(Palette.quiet)
+                }
+                TextField("Claude Code에 질문하기", text: $state.text, axis: .vertical)
+                    .textFieldStyle(.plain).lineLimit(1...6).font(.system(size: 15))
+                    .focused($focused).disabled(state.sending)
+                HStack {
+                    Button { state.chooseFiles() } label: {
+                        Label(state.files.isEmpty ? "코드 첨부" : "파일 다시 선택", systemImage: "paperclip")
+                            .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
+                            .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
+                    }.disabled(state.active == nil || state.sending)
+                    Spacer()
+                    Text(state.sending ? "중지" : "⌘ ↵").font(.caption.monospaced()).foregroundStyle(Palette.quiet)
+                    Button { state.sending ? state.stop() : state.send() } label: {
+                        Image(systemName: state.sending ? "stop.fill" : "arrow.up")
+                            .font(.headline.bold()).frame(width: 36, height: 36)
+                            .background(Palette.orange, in: Circle())
+                    }
+                    .accessibilityLabel(state.sending ? "응답 중지" : "보내기")
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(!state.sending && (!state.canSave || state.active == nil ||
+                        state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                }
+            }
+            .padding(16).buttonStyle(.plain).background(.white, in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border))
+            .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
+            Text(state.demo ? "예제 모드 · 네트워크 연결과 설치 없이 실행됩니다."
+                 : "질문과 선택한 파일 전체를 \(state.provider.title)로 전송합니다. API 요금이 발생할 수 있어요.")
+                .font(.caption).foregroundStyle(Palette.quiet).frame(maxWidth: .infinity)
+        }
+    }
+}
