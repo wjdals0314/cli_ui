@@ -74,7 +74,7 @@ struct DeckView: View {
                 }
                 .padding(.horizontal, 13).frame(height: 40).foregroundStyle(Palette.ink)
                 .background(Palette.orange, in: RoundedRectangle(cornerRadius: 10))
-            }.disabled(state.sending).keyboardShortcut("n", modifiers: .command)
+            }.disabled(state.checking).keyboardShortcut("n", modifiers: .command)
             Text("프로젝트").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
             Button { state.chooseProject() } label: {
                 HStack(spacing: 10) {
@@ -90,17 +90,19 @@ struct DeckView: View {
             Text("최근 대화").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
             ScrollView {
                 LazyVStack(spacing: 5) {
-                    if state.chats.isEmpty {
+                    if state.chats.isEmpty && state.unsent.isEmpty {
                         Text("첫 질문을 보내면 여기에 저장돼요.")
                             .font(.caption).foregroundStyle(.white.opacity(0.57))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    ForEach(state.chats) { chat in
+                    ForEach(state.unsent + state.chats) { chat in
                         HStack(spacing: 0) {
                             Button { state.switchTo(chat) } label: {
                                 VStack(alignment: .leading, spacing: 6) {
-                                    Text(verbatim: chat.title).lineLimit(1).font(.body.weight(.medium))
-                                    if !state.demo {
+                                    Text(verbatim: chat.turns.isEmpty ? "작성 중인 초안" : chat.title).lineLimit(1).font(.body.weight(.medium))
+                                    if chat.id == state.sendingID {
+                                        Label("응답 중", systemImage: "ellipsis.circle").font(.caption).foregroundStyle(Palette.orange)
+                                    } else if !state.demo {
                                         Text(chat.provider.title).font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
                                     }
                                     HStack {
@@ -111,7 +113,7 @@ struct DeckView: View {
                                 }
                                 .padding(11).frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
-                            }.disabled(state.sending)
+                            }.disabled(state.checking)
                             Button { pendingDeletion = chat } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 12))
@@ -229,7 +231,7 @@ struct DeckView: View {
                             }
                         }
                     }
-                    if state.sending {
+                    if state.sendingHere {
                         HStack { ProgressView().controlSize(.small); Text("답변을 기다리고 있어요…") }
                     } else if state.active?.interrupted == true {
                         Text("답변을 받지 못했어요. 다음 요청은 이 세션으로만 재개해요. 세션이 없다면 새 대화를 시작하세요.")
@@ -245,6 +247,12 @@ struct DeckView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !state.sendingHere, let running = state.runningChat {
+                Button { state.switchTo(running) } label: {
+                    Label("‘" + running.title + "’ 응답 중 · 완료 후 전송 가능", systemImage: "arrow.turn.up.left")
+                        .lineLimit(1).truncationMode(.middle)
+                }.buttonStyle(.plain).foregroundStyle(Palette.rust).font(.callout)
+            }
             if let info = state.modelInfo {
                 Label(info, systemImage: "info.circle")
                     .font(.callout).foregroundStyle(Palette.ink)
@@ -262,11 +270,12 @@ struct DeckView: View {
                             .lineLimit(1).truncationMode(.middle).help(file.path)
                         Spacer()
                         Button { state.remove(file) } label: { Image(systemName: "xmark.circle.fill") }
-                            .accessibilityLabel("\(file.path) 첨부 해제").disabled(state.sending)
+                            .accessibilityLabel("\(file.path) 첨부 해제").disabled(state.sendingHere)
                     }.foregroundStyle(Palette.quiet)
                 }
                 ZStack(alignment: .topLeading) {
-                    ChatInput(text: $state.text, editable: !state.sending, focusRequest: focusRequest, submit: state.send)
+                    ChatInput(text: state.composerText, editable: !state.sendingHere, focusRequest: focusRequest, submit: state.send)
+                        .id(state.active?.id)
                     if state.text.isEmpty {
                         Text(state.editing ? "첨부한 파일을 어떻게 고칠지 알려주세요" : "Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
                             .padding(.top, 5).padding(.leading, 6)
@@ -279,7 +288,7 @@ struct DeckView: View {
                         Label(state.files.isEmpty ? "코드 첨부" : "파일 다시 선택", systemImage: "paperclip")
                             .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
                             .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
-                    }.disabled(state.active == nil || state.sending)
+                    }.disabled(state.active == nil || state.sendingHere)
                     Button { state.toggleEditing() } label: {
                         Label("코드 수정", systemImage: state.editing ? "pencil.circle.fill" : "pencil.circle")
                             .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
@@ -288,9 +297,9 @@ struct DeckView: View {
                     }
                     .accessibilityValue(state.editing ? "켜짐" : "꺼짐")
                     .help("첨부 파일 한 개의 수정안을 받아 확인한 뒤 적용")
-                    .disabled(state.active == nil || state.sending || state.checking)
+                    .disabled(state.active == nil || state.sendingHere || state.checking)
                     Spacer()
-                    Text(state.sending ? "중지" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
+                    Text(state.sendingHere ? "중지" : state.sending ? "전송 불가" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
                         .font(.caption).foregroundStyle(Palette.quiet).lineLimit(1)
                     if !state.reasoningOptions.isEmpty {
                         Menu {
@@ -315,13 +324,14 @@ struct DeckView: View {
                               : "Reasoning effort · Available levels depend on the provider and model")
                         .disabled(state.sending || state.checking || !state.canSave)
                     }
-                    Button { state.sending ? state.stop() : state.send() } label: {
-                        Image(systemName: state.sending ? "stop.fill" : "arrow.up")
+                    Button { state.sendingHere ? state.stop() : state.send() } label: {
+                        Image(systemName: state.sendingHere ? "stop.fill" : "arrow.up")
                             .font(.headline.bold()).frame(width: 36, height: 36)
                             .background(Palette.orange, in: Circle())
                     }
-                    .accessibilityLabel(state.sending ? "응답 중지" : "보내기")
+                    .accessibilityLabel(state.sendingHere ? "응답 중지" : "보내기")
                     .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(state.sending && !state.sendingHere)
                     .disabled(!state.sending && (!state.canAnswerModelLocally && (!state.canSave || state.active == nil ||
                         state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
                 }

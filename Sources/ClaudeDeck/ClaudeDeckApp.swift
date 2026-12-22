@@ -33,7 +33,7 @@ struct ClaudeDeckApp: App {
         Window("ClaudeDeck", id: "workspace") {
             DeckView(state: workspace)
                 .task { await workspace.load() }
-                .onDisappear { workspace.stop() }
+                .onDisappear { workspace.cancelOnClose() }
         }.defaultSize(width: 1180, height: 750)
     }
 }

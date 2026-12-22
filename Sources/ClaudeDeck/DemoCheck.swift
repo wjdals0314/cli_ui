@@ -82,8 +82,22 @@ enum DemoCheck {
         state.applyEdit(cancelled)
         guard try Data(contentsOf: url) == original else { throw Failure.conversation }
         state.text = "인사말을 한국어로 바꿔줘"
-        try await send(state)
-        guard let approved = state.pendingEdit, approved.id != cancelled.id else { throw Failure.conversation }
+        state.send()
+        guard let origin = state.active else { throw Failure.conversation }
+        let other = Conversation(project: chat.project)
+        state.switchTo(other)
+        state.text = "다른 대화"
+        try await waitForReply(state)
+        guard state.active?.id == other.id, state.text == "다른 대화", state.pendingEdit == nil,
+              state.files.isEmpty, !state.editing else { throw Failure.conversation }
+        state.switchTo(origin)
+        guard state.editing, state.files.first?.path == file.path, let approved = state.pendingEdit, approved.id != cancelled.id else { throw Failure.conversation }
+        guard let draft = state.unsent.first, draft.id == other.id else { throw Failure.conversation }
+        state.switchTo(draft)
+        state.applyEdit(approved)
+        guard state.text == "다른 대화", state.pendingEdit == nil, try Data(contentsOf: url) == original
+        else { throw Failure.conversation }
+        state.switchTo(origin)
         state.applyEdit(approved)
         guard state.active?.id == chat.id, state.pendingEdit == nil,
               try String(contentsOf: url, encoding: .utf8).contains("안녕하세요"),
@@ -147,6 +161,7 @@ enum DemoCheck {
 
     private struct MockClient: Responding {
         func answer(_ request: ClaudeRequest) async throws -> String {
+            if request.text.hasPrefix("지연") { try await Task.sleep(nanoseconds: 350_000_000) }
             _ = try request.payload()
             guard request.files.isEmpty else { throw Failure.provider }
             if let effort = request.reasoning, request.provider != .openAI {
@@ -314,8 +329,48 @@ enum DemoCheck {
         let restored = workspace()
         await restored.load()
         guard restored.provider == .openRouter, restored.active?.id == router.id, restored.selectedReasoning == .high else { throw Failure.provider }
+        restored.switchTo(first)
+        try restored.attach([file])
+        restored.text = "초안"
+        let oldInput = restored.composerText
+        restored.switchTo(router)
+        oldInput.wrappedValue = "이전 입력"
+        guard restored.text.isEmpty else { throw Failure.conversation }
+        restored.text = "지연 응답"
+        restored.send()
+        restored.switchTo(first)
+        guard restored.sendingID == router.id, !restored.sendingHere, restored.text == "초안" else { throw Failure.provider }
+        restored.text += " 유지"
+        restored.send()
+        restored.stop()
+        try await waitForReply(restored)
+        guard restored.active?.id == first.id, restored.active?.turns.count == first.turns.count,
+              restored.files.first?.path == file.lastPathComponent, restored.text == "초안 유지",
+              restored.notice == nil, restored.pendingEdit == nil,
+              restored.chats.first(where: { $0.id == router.id })?.turns.last?.text == "OpenRouter 재개"
+        else { throw Failure.provider }
+        restored.switchTo(router)
+        restored.text = "지연 취소"
+        restored.send()
+        restored.switchTo(first)
+        restored.switchTo(router)
+        guard restored.sendingHere else { throw Failure.provider }
+        restored.stop()
+        restored.switchTo(first)
+        try await waitForReply(restored)
+        guard restored.notice == nil, restored.text == "초안 유지", restored.files.count == 1,
+              preferences.string(forKey: "ClaudeDeck.selectedConversation") == first.id.uuidString
+        else { throw Failure.conversation }
+        restored.switchTo(router)
+        guard restored.active?.interrupted == true, restored.notice != nil else { throw Failure.provider }
+        restored.text = "두 번째 초안"
+        restored.switchTo(first)
+        guard restored.text == "초안 유지", restored.files.count == 1 else { throw Failure.conversation }
+        restored.switchTo(router)
+        guard restored.text == "두 번째 초안", restored.files.isEmpty else { throw Failure.conversation }
         restored.text = "이어서"
         try await send(restored)
+        let resumedCount = restored.active?.turns.count
         guard restored.active?.turns.last?.text == "OpenRouter 재개" else { throw Failure.provider }
         let host = NSHostingView(rootView: DeckView(state: restored))
         window.contentView = host
@@ -347,7 +402,7 @@ enum DemoCheck {
         restored.text = "/model"
         restored.send()
         guard restored.modelInfo?.hasSuffix(router.model) == true, !restored.sending,
-              restored.active?.turns.count == router.turns.count
+              restored.active?.turns.count == resumedCount
         else { throw Failure.provider }
         restored.start()
         guard restored.active?.model == customModel else { throw Failure.provider }
@@ -362,6 +417,8 @@ enum DemoCheck {
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
         restored.switchTo(first)
+        guard let attachment = restored.files.first, restored.text == "초안 유지" else { throw Failure.conversation }
+        restored.remove(attachment)
         guard restored.selectedReasoning == .high, restored.selectReasoning(nil), restored.selectedReasoning == .high,
               restored.reasoningTitle(.high) == "High (Default)",
               let defaultConsole = restored.active,
@@ -392,9 +449,14 @@ enum DemoCheck {
         else { throw Failure.setup }
     }
 
+    private static func waitForReply(_ state: Workspace) async throws {
+        for _ in 0..<100 where state.sending { try await Task.sleep(nanoseconds: 30_000_000) }
+        guard !state.sending else { throw Failure.conversation }
+    }
+
     private static func send(_ state: Workspace) async throws {
         state.send()
-        for _ in 0..<100 where state.sending { try await Task.sleep(nanoseconds: 30_000_000) }
+        try await waitForReply(state)
         guard !state.sending, state.notice == nil, state.active?.turns.last?.role == .assistant
         else { throw Failure.conversation }
     }

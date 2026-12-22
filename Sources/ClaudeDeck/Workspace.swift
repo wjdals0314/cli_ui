@@ -12,10 +12,60 @@ extension UserDefaults: ChatPreferences {}
 @MainActor
 final class Workspace: ObservableObject {
     @Published private(set) var chats: [Conversation] = []
+    @Published private(set) var unsent: [Conversation] = []
     @Published private(set) var active: Conversation?
-    @Published private(set) var files: [Attachment] = []
     @Published private(set) var installation: Installation?
-    @Published private(set) var sending = false
+    private struct Draft {
+        var files: [Attachment] = []
+        var editing: Bool = false
+        var notice: String?
+        var modelInfo: String?
+        var text: String = ""
+        var pendingEdit: EditProposal?
+    }
+
+    // Drafts and unapproved edits live only in memory, keyed by their session.
+    @Published private var drafts: [UUID?: Draft] = [:]
+    private var draft: Draft {
+        get { drafts[active?.id] ?? Draft() }
+        set { drafts[active?.id] = newValue }
+    }
+    private(set) var files: [Attachment] {
+        get { draft.files }
+        set { draft.files = newValue }
+    }
+    private(set) var editing: Bool {
+        get { draft.editing }
+        set { draft.editing = newValue }
+    }
+    var notice: String? {
+        get { draft.notice }
+        set { draft.notice = newValue }
+    }
+    private(set) var modelInfo: String? {
+        get { draft.modelInfo }
+        set { draft.modelInfo = newValue }
+    }
+    var text: String {
+        get { draft.text }
+        set { draft.text = newValue }
+    }
+    var composerText: Binding<String> {
+        let id = active?.id
+        return Binding(get: { self.drafts[id]?.text ?? "" }, set: { value in
+            if self.active?.id == id { self.text = value }
+        })
+    }
+    var pendingEdit: EditProposal? {
+        get { draft.pendingEdit }
+        set { draft.pendingEdit = newValue }
+    }
+
+    @Published private(set) var sendingID: UUID?
+    var sending: Bool { sendingID != nil }
+    var sendingHere: Bool { sending && sendingID == active?.id }
+    var runningChat: Conversation? { chats.first { $0.id == sendingID } }
+
     @Published private(set) var checking = false
     @Published private(set) var canSave = true
     @Published private(set) var provider: ChatProvider = .console
@@ -27,12 +77,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
-    @Published var notice: String?
-    @Published private(set) var modelInfo: String?
     @Published var setupMessage: String?
-    @Published var text = ""
-    @Published private(set) var editing = false
-    @Published var pendingEdit: EditProposal?
     let demo: Bool
     let paths: DeckPaths
     private let client: any Responding
@@ -266,14 +311,9 @@ final class Workspace: ObservableObject {
     }
 
     private func resetDraft() {
-        editing = false
-        pendingEdit = nil
+        if active?.turns.isEmpty != false { drafts[active?.id] = nil }
         active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: draftReasoning) }
-        modelInfo = nil
         rememberSelection()
-        files = []
-        text = ""
-        notice = nil
     }
 
     private func rememberSelection() {
@@ -325,7 +365,7 @@ final class Workspace: ObservableObject {
     }
 
     func start(_ project: ProjectFolder? = nil) {
-        guard !sending else { return }
+        guard !checking else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         let model = defaultModel
         if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
@@ -334,42 +374,50 @@ final class Workspace: ObservableObject {
         if let firstDraft, active?.project == project { text = firstDraft }
     }
 
-    func switchTo(_ chat: Conversation) {
-        guard !sending, !checking, active?.id != chat.id else { return }
+    func switchTo(_ selection: Conversation) {
+        guard !checking, active?.id != selection.id else { return }
+        let chat = chats.first { $0.id == selection.id } ?? selection
         if provider != chat.provider {
             guard !demo else { return }
             provider = chat.provider
             setupMessage = nil
             refreshProviderStatus()
         }
+        unsent.removeAll { $0.id == chat.id }
+        if let active, active.turns.isEmpty, !text.isEmpty || !files.isEmpty {
+            unsent.insert(active, at: 0)
+        } else if active?.turns.isEmpty != false {
+            drafts[active?.id] = nil
+        }
         active = chat
-        editing = false
-        pendingEdit = nil
-        modelInfo = nil
         rememberSelection()
-        files = []
-        text = ""
-        notice = nil
     }
 
     var canDeleteChat: Bool { canSave && !sending && !checking && task == nil }
 
     @discardableResult
     func deleteChat(_ id: UUID) -> Bool {
-        guard canDeleteChat, chats.contains(where: { $0.id == id }) else { return false }
+        guard canDeleteChat else { return false }
+        if let index = unsent.firstIndex(where: { $0.id == id }) {
+            unsent.remove(at: index)
+            drafts[id] = nil
+            return true
+        }
+        guard chats.contains(where: { $0.id == id }) else { return false }
         let remaining = chats.filter { $0.id != id }
         do { try archive.save(remaining) }
         catch {
             notice = "대화를 삭제하지 못했어요. 최근 대화는 그대로 유지했어요."
             return false
         }
+        drafts[id] = nil
         chats = remaining
         if active?.id == id { resetDraft() }
         return true
     }
 
     func chooseFiles() {
-        guard !sending, let project = active?.project else { return }
+        guard !sendingHere, let project = active?.project else { return }
         do {
             if demo {
                 try attach([project.url.appendingPathComponent("Greeting.swift")])
@@ -391,22 +439,22 @@ final class Workspace: ObservableObject {
     }
 
     func attach(_ urls: [URL]) throws {
-        guard !sending, let project = active?.project else { throw DeckError.invalidInput }
+        guard !sendingHere, let project = active?.project else { throw DeckError.invalidInput }
         files = try project.select(urls)
     }
 
     func remove(_ attachment: Attachment) {
-        if !sending { files.removeAll { $0.id == attachment.id } }
+        if !sendingHere { files.removeAll { $0.id == attachment.id } }
     }
 
     func toggleEditing() {
-        guard !sending, !checking, pendingEdit == nil else { return }
+        guard !sendingHere, !checking, pendingEdit == nil else { return }
         editing.toggle()
         notice = nil
     }
 
     func applyEdit(_ proposal: EditProposal) {
-        guard !sending, !checking, pendingEdit?.id == proposal.id,
+        guard !sendingHere, !checking, pendingEdit?.id == proposal.id,
               let chat = active, chat.id == proposal.sessionID else { return }
         do {
             try proposal.apply(in: chat.project)
@@ -453,9 +501,9 @@ final class Workspace: ObservableObject {
         text = ""
         notice = nil
         modelInfo = nil
-        sending = true
+        sendingID = request.id
         task = Task {
-            defer { sending = false; task = nil }
+            defer { sendingID = nil; task = nil }
             do {
                 let result = try await client.answer(request)
                 try Task.checkCancellation()
@@ -463,40 +511,43 @@ final class Workspace: ObservableObject {
                     do {
                         let change = try EditProposal(result: result, request: request)
                         pending.record(Turn(.assistant, text: "수정안 · " + change.summary + "\n아직 파일에는 적용하지 않았어요."))
-                        if persist(pending) { pendingEdit = change }
+                        if persist(pending) { drafts[request.id, default: Draft()].pendingEdit = change }
                     } catch {
                         pending.record(Turn(.assistant, text: "적용할 수 있는 수정안을 받지 못했어요. 원본은 변경하지 않았습니다."))
-                        if persist(pending) { notice = error.localizedDescription }
+                        if persist(pending) { drafts[request.id, default: Draft()].notice = error.localizedDescription }
                     }
-                    files = request.files
+                    drafts[request.id, default: Draft()].files = request.files
                 } else {
                     pending.record(Turn(.assistant, text: result))
                     _ = persist(pending)
                 }
             } catch is CancellationError {
-                notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
+                drafts[request.id, default: Draft()].notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
             } catch let error as RouterKeyError {
-                if provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
-                notice = error.localizedDescription
-                setupMessage = notice
-                setup = true
+                if request.provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
+                drafts[request.id, default: Draft()].notice = error.localizedDescription
+                if sendingHere {
+                    setupMessage = notice
+                    setup = true
+                }
             } catch {
-                notice = error is DeckError || error is ProcessFailure
+                drafts[request.id, default: Draft()].notice = error is DeckError || error is ProcessFailure
                     ? error.localizedDescription : "요청을 완료하지 못했어요. CLI 설치와 첨부 파일을 확인해 주세요."
             }
         }
     }
 
-    func stop() { task?.cancel() }
+    func stop() { if sendingHere { task?.cancel() } }
+    func cancelOnClose() { task?.cancel() }
 
     private func persist(_ chat: Conversation) -> Bool {
         chats.removeAll { $0.id == chat.id }
         chats.insert(chat, at: 0)
-        active = chat
+        if active?.id == chat.id { active = chat }
         do { try archive.save(chats); return true }
         catch {
             canSave = false
-            notice = DeckError.archive.localizedDescription
+            drafts[chat.id, default: Draft()].notice = DeckError.archive.localizedDescription
             return false
         }
     }
