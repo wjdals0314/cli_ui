@@ -44,7 +44,14 @@ if [[ ! -f "$binary" || ! -x "$binary" ]]; then
 fi
 
 stage=$(mktemp -d "$out/.package.XXXXXXXX")
-trap 'rm -rf "$stage"' EXIT
+mounted=""
+cleanup_package() {
+    if [[ -n "$mounted" ]]; then
+        /usr/bin/hdiutil detach "$mounted" || return 1
+    fi
+    rm -rf "$stage"
+}
+trap cleanup_package EXIT
 bundle="$stage/payload/ClaudeDeck.app"
 mkdir -p "$bundle/Contents/MacOS" "$bundle/Contents/Resources"
 cp "$binary" "$bundle/Contents/MacOS/ClaudeDeck"
@@ -55,11 +62,18 @@ cp Resources/Info.plist "$bundle/Contents/Info.plist"
 /usr/bin/codesign --verify --strict --verbose=2 "$bundle"
 
 if (( image )); then
-    # Assemble HFS+ without mounting a writable volume or requesting elevated access.
+    # makehybrid can add FinderInfo to the signed icon and invalidate the app inside the DMG.
     ln -s /Applications "$stage/payload/Applications"
-    /usr/bin/hdiutil makehybrid -hfs -hfs-volume-name ClaudeDeck -o "$stage/source.dmg" "$stage/payload"
-    /usr/bin/hdiutil convert "$stage/source.dmg" -format UDZO -o "$stage/ClaudeDeck.dmg"
+    /usr/bin/hdiutil create -fs HFS+ -volname ClaudeDeck -srcfolder "$stage/payload" -format UDZO "$stage/ClaudeDeck.dmg"
     /usr/bin/hdiutil verify "$stage/ClaudeDeck.dmg"
+    mkdir "$stage/check"
+    /usr/bin/hdiutil attach -readonly -nobrowse -noautoopen -mountpoint "$stage/check" "$stage/ClaudeDeck.dmg"
+    mounted="$stage/check"
+    /usr/bin/codesign --verify --deep --strict --verbose=2 "$mounted/ClaudeDeck.app"
+    /usr/bin/cmp "$bundle/Contents/MacOS/ClaudeDeck" "$mounted/ClaudeDeck.app/Contents/MacOS/ClaudeDeck"
+    [[ "$(readlink "$mounted/Applications")" == /Applications ]]
+    /usr/bin/hdiutil detach "$mounted"
+    mounted=""
     mv -n "$stage/ClaudeDeck.dmg" "$dmg"
     printf 'Disk image: %s\n' "$dmg"
 fi

@@ -94,7 +94,7 @@ bash Scripts/package.sh
 - `DeckChecks`는 외부 테스트 패키지가 필요 없는 실행형 테스트입니다. 일회용 파일과 모의 CLI로 경로·링크·민감 파일, 설치 순서와 승인 일치, 저장·복원, 세션 불일치, 큰 입력·출력, 시간 초과와 취소를 검사합니다.
 - `--check-demo`는 앱 진입점에서 SwiftUI 화면과 모의 설정, 지연 응답 중 전환·중지, 초안·첨부·수정안 분리, OpenAI 모델·강도 변경과 세션 재개를 검사합니다. OpenRouter 기록을 열고 OpenAI로 전송할 때 CLI 인수와 입력 JSON에 이전 기록이 포함되지 않는지도 확인합니다. 설치 스크립트나 실제 Claude Code를 실행하지 않으며 실사용 키체인을 조회하지 않습니다.
 - 별도 통합 검사는 `python3 Tests/litellm_integration.py <Claude 실행 파일> <LiteLLM 실행 파일> gpt-6.3-astra xhigh gpt-6.1-terra`로 실행합니다. 실제 CLI와 LiteLLM을 임시 프로필 및 로컬 모의 서버에 연결해 모델 변경 후 세션 ID와 요청 모델·강도를 확인합니다.
-- 패키징은 빌드한 Mac의 아키텍처용 `dist/ClaudeDeck.app`과 `dist/ClaudeDeck.dmg`를 생성하고 로컬 임시 서명과 디스크 이미지를 검사합니다. 기존 결과물이 있으면 `bash Scripts/package.sh --output-dir dist/next`처럼 비어 있는 다른 경로를 지정하세요. Developer ID 서명, Apple 공증, 자동 업데이트 및 공개 바이너리 배포는 제공하지 않습니다.
+- 패키징은 빌드한 Mac의 아키텍처용 `dist/ClaudeDeck.app`과 `dist/ClaudeDeck.dmg`를 생성합니다. 이미지 체크섬을 확인한 뒤 읽기 전용으로 마운트해 내부 앱의 임시 서명, 실행 파일 일치 여부와 응용 프로그램 폴더 링크를 검사합니다. 기존 결과물이 있으면 `bash Scripts/package.sh --output-dir dist/next`처럼 비어 있는 다른 경로를 지정하세요. Developer ID 서명, Apple 공증, 자동 업데이트 및 공개 바이너리 배포는 제공하지 않습니다.
 - 깨끗한 Mac에서의 설치, 관리자 인증, 브라우저 로그인, 실제 키체인 권한과 유료 API 응답은 모의 검증 범위에 포함되지 않습니다. 공개 배포 시에는 별도로 각 서비스와 CLI의 사용·배포 조건을 확인해야 합니다.
 
 [공식 인증 안내](https://code.claude.com/docs/en/authentication) · [Claude Code 사용 조건](https://code.claude.com/docs/en/legal-and-compliance)
