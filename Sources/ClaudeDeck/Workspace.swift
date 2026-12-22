@@ -84,7 +84,9 @@ final class Workspace: ObservableObject {
     }
 
     @Published private(set) var checking = false
-    @Published private(set) var canSave = true
+    @Published private(set) var historyUnavailable = false
+    @Published private(set) var replySaveError: String?
+    var canSave: Bool { !historyUnavailable && replySaveError == nil }
     @Published private(set) var provider: ChatProvider = .console
     @Published private(set) var hasRouterKey = false
     @Published private(set) var hasOpenAIKey = false
@@ -203,12 +205,15 @@ final class Workspace: ObservableObject {
         return saveChanges(chat)
     }
 
-    private func saveChanges(_ chat: Conversation) -> Bool {
+    private func saveChanges(_ chat: Conversation, appliedEdit: Bool = false) -> Bool {
         if let index = chats.firstIndex(where: { $0.id == chat.id }) {
             var updated = chats
             updated[index] = chat
-            do { try archive.save(updated) }
-            catch { notice = DeckError.archive.localizedDescription; return false }
+            do { try archive.save(updated); replySaveError = nil }
+            catch {
+                guard appliedEdit else { notice = DeckError.archive.localizedDescription; return false }
+                replySaveError = "파일은 수정했지만 적용 결과를 대화 기록에 저장하지 못했어요."
+            }
             chats = updated
         }
         active = chat // Keep the exact session UUID, current draft and selected attachments.
@@ -242,9 +247,9 @@ final class Workspace: ObservableObject {
             }
         }
         routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel
+        let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
         do {
             chats = try archive.load()
-            let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
             provider = preferred ?? chats.first?.provider ?? .console
             if let selection = preferences?.string(forKey: Self.chatPreference) {
                 if let chat = chats.first(where: { $0.id.uuidString == selection }) { openChat(chat) }
@@ -253,8 +258,8 @@ final class Workspace: ObservableObject {
             }
             if demo && active == nil { try prepareExample() }
         } catch {
-            canSave = false
-            notice = DeckError.archive.localizedDescription
+            provider = preferred ?? .console
+            historyUnavailable = true
         }
         await refresh()
         if !demo && !ready { setup = true }
@@ -497,7 +502,8 @@ final class Workspace: ObservableObject {
         do {
             try chat.applyEdit(proposal)
             pendingEdit = nil
-            notice = saveChanges(chat) ? nil : "수정안을 파일에 적용했지만 대화 기록에 적용 결과를 저장하지 못했어요."
+            _ = saveChanges(chat, appliedEdit: true)
+            notice = nil
             // Reload the applied file so a follow-up edit uses the current snapshot.
             files = (try? chat.project.select([chat.project.url.appendingPathComponent(proposal.original.path)])) ?? []
         } catch {
@@ -534,7 +540,7 @@ final class Workspace: ObservableObject {
         var pending = chat
         pending.record(Turn(.user, text: input, files: files.map(\.path)))
         // Journal the exact UUID first. A crash or cancellation must never resume another conversation.
-        guard persist(pending) else { return }
+        guard persist(pending, beforeSend: true) else { return }
         if draft.preview != nil {
             draft.preview = nil
             rememberSelection()
@@ -554,15 +560,17 @@ final class Workspace: ObservableObject {
                     do {
                         let change = try EditProposal(result: result, request: request)
                         pending.record(Turn(proposal: change))
-                        if persist(pending) { drafts[request.id, default: Draft()].pendingEdit = change }
+                        persist(pending)
+                        drafts[request.id, default: Draft()].pendingEdit = change
                     } catch {
                         pending.record(Turn(.assistant, text: "적용할 수 있는 수정안을 받지 못했어요. 원본은 변경하지 않았습니다."))
-                        if persist(pending) { drafts[request.id, default: Draft()].notice = error.localizedDescription }
+                        persist(pending)
+                        drafts[request.id, default: Draft()].notice = error.localizedDescription
                     }
                     drafts[request.id, default: Draft()].files = request.files
                 } else {
                     pending.record(Turn(.assistant, text: result))
-                    _ = persist(pending)
+                    persist(pending)
                 }
             } catch {
                 // The user may be composing in a different chat. Never restore into the visible draft.
@@ -590,16 +598,27 @@ final class Workspace: ObservableObject {
     func stop() { if sendingHere { task?.cancel() } }
     func cancelOnClose() { task?.cancel() }
 
-    private func persist(_ chat: Conversation) -> Bool {
-        chats.removeAll { $0.id == chat.id }
-        chats.insert(chat, at: 0)
-        if active?.id == chat.id { active = chat }
-        do { try archive.save(chats); return true }
+    @discardableResult
+    private func persist(_ chat: Conversation, beforeSend: Bool = false) -> Bool {
+        let updated = [chat] + chats.filter { $0.id != chat.id }
+        do { try archive.save(updated) }
         catch {
-            canSave = false
-            drafts[chat.id, default: Draft()].notice = DeckError.archive.localizedDescription
-            return false
+            if beforeSend {
+                notice = "기록을 저장할 수 없어 질문을 보내지 않았어요. 저장 공간과 권한을 확인한 뒤 다시 보내세요."
+                return false
+            }
+            // A reply already arrived. Keep it available for a local save without resending.
+            replySaveError = "답변을 저장하지 못했어요. 앱을 닫으면 답변이 사라집니다."
         }
+        chats = updated
+        if active?.id == chat.id { active = chat }
+        return canSave
+    }
+
+    func retryReplySave() {
+        guard replySaveError != nil, !historyUnavailable else { return }
+        do { try archive.save(chats); replySaveError = nil }
+        catch { replySaveError = "기록을 다시 저장하지 못했어요. 저장 공간과 권한을 확인해 주세요." }
     }
 
     func preview(_ step: SetupStep) {

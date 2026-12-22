@@ -290,6 +290,15 @@ struct DeckView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if state.historyUnavailable {
+                Label("기록을 열 수 없어 저장과 전송을 중단했어요. 파일과 권한을 확인한 뒤 앱을 다시 여세요.", systemImage: "exclamationmark.triangle")
+                    .font(.callout).foregroundStyle(Palette.rust).fixedSize(horizontal: false, vertical: true)
+            } else if let error = state.replySaveError {
+                HStack {
+                    Text(error)
+                    Button("다시 저장") { state.retryReplySave() }
+                }.font(.callout).foregroundStyle(Palette.rust)
+            }
             if !state.sendingHere, let running = state.runningChat {
                 Button { state.switchTo(running) } label: {
                     Label("‘" + running.title + "’ 응답 중 · 완료 후 전송 가능", systemImage: "arrow.turn.up.left")

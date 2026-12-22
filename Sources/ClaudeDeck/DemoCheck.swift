@@ -13,6 +13,7 @@ enum DemoCheck {
         let paths = DeckPaths(root: fm.temporaryDirectory.appendingPathComponent("DeckCheck-\(UUID())"))
         defer { try? fm.removeItem(at: paths.root) }
         try await checkSetup(paths)
+        try await checkHistoryFailures(DeckPaths(root: try paths.directory("MockHistory")))
         try await checkProviders(DeckPaths(root: try paths.directory("MockProviders")))
         try await checkOpenAI(DeckPaths(root: try paths.directory("MockOpenAI")))
         try await checkEditReview(DeckPaths(root: try paths.directory("MockEdits")))
@@ -204,6 +205,48 @@ enum DemoCheck {
             }
             return request.provider.title + (request.resuming ? " 재개" : " 시작")
         }
+    }
+
+    private static func checkHistoryFailures(_ paths: DeckPaths) async throws {
+        let prefs = MockPreferences(), client = MockClient()
+        func workspace() -> Workspace {
+            Workspace(paths: paths, preferences: prefs, keys: MockKeys(), openAIKeys: MockKeys(openAI: true),
+                      responder: client, detectInstallation: { Installation(brew: nil, claude: URL(fileURLWithPath: "/Mock/claude")) })
+        }
+        let state = workspace(), fm = FileManager.default
+        await state.load()
+        let folder = try ProjectFolder(url: try paths.directory("Sample"))
+        let file = paths.root.appendingPathComponent("conversations.json")
+        state.start(folder)
+        state.text = "지연 저장 테스트"
+        try fm.createDirectory(at: file, withIntermediateDirectories: false)
+        state.send()
+        guard !state.sending, state.canSave, state.chats.isEmpty, state.active?.turns.isEmpty == true,
+              state.text == "지연 저장 테스트", state.notice != nil, await client.lastRequest == nil
+        else { throw Failure.conversation }
+        try fm.removeItem(at: file)
+        state.send()
+        guard state.sendingHere, let id = state.active?.id else { throw Failure.conversation }
+        try fm.removeItem(at: file)
+        try fm.createDirectory(at: file, withIntermediateDirectories: false)
+        state.start()
+        try await waitForReply(state)
+        state.retryReplySave()
+        guard !state.canSave, state.replySaveError != nil, state.active?.id != id,
+              state.chats.first?.turns.last?.role == .assistant else { throw Failure.conversation }
+        try fm.removeItem(at: file)
+        state.retryReplySave()
+        guard state.canSave, !state.sending, try History(paths: paths).load().first?.turns.count == 2
+        else { throw Failure.conversation }
+        let broken = Data("broken".utf8)
+        try broken.write(to: file)
+        prefs.set("openAI", forKey: "ClaudeDeck.selectedProvider")
+        let protected = workspace()
+        await protected.load()
+        protected.start(folder)
+        protected.retryReplySave()
+        guard protected.provider == .openAI, protected.historyUnavailable, !protected.canSave,
+              try Data(contentsOf: file) == broken else { throw Failure.conversation }
     }
 
     private static func checkOpenAI(_ paths: DeckPaths) async throws {
