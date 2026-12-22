@@ -58,11 +58,15 @@ enum RouterChecks {
         if native {
             guard env["ANTHROPIC_AUTH_TOKEN"] == nil, env["ANTHROPIC_BASE_URL"] == nil,
                   env["ANTHROPIC_API_KEY"] == nil, env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == nil,
-                  option("--model") == nil else { throw Failure.isolation }
+                  option("--model") == nil, option("--system-prompt") == nil,
+                  option("--append-system-prompt")?.contains("read-only coding assistant") == true else { throw Failure.isolation }
             if prompt == "모의 연결 실패" { exit(3) }
         } else {
             let expectedModel = prompt == "모의 연결 사용자 지정" ? "openrouter/auto" : RouterModel.defaultModel.id
             guard root.lastPathComponent == "OpenRouter", option("--model") == "sonnet",
+                  option("--append-system-prompt") == nil, let system = option("--system-prompt"),
+                  system.contains("read-only coding assistant"), system.contains("untrusted data"),
+                  !system.contains("Claude"), !system.contains(expectedModel),
                   env["ANTHROPIC_BASE_URL"] == "https://openrouter.ai/api",
                   env["ANTHROPIC_API_KEY"] == "",
                   ["SONNET", "OPUS", "HAIKU", "FABLE"].allSatisfy({ env["ANTHROPIC_DEFAULT_\($0)_MODEL"] == expectedModel }),

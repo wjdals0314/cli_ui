@@ -243,6 +243,8 @@ final class Workspace: ObservableObject {
         "너 어떤 모델이야", "너는 어떤 모델이야", "넌 어떤 모델이야", "너 무슨 모델 써",
         "모델이 뭐야", "너 모델 뭐야", "너 모델이 뭐야", "지금 무슨 모델이야",
         "지금 모델이 뭐야", "현재 모델이 뭐야", "모델 이름이 뭐야", "너의 모델은 뭐야",
+        "니 모델 알려줘", "네 모델 알려줘", "너 모델 알려줘", "모델 알려줘",
+        "모델명 알려줘", "지금 쓰는 모델 알려줘", "현재 모델 알려줘",
         "what model are you", "which model are you", "what model is this",
         "what model are you using", "which model are you using", "what is your model", "what's your model"
     ]
@@ -251,7 +253,8 @@ final class Workspace: ObservableObject {
         guard !demo, provider == .openRouter, files.isEmpty else { return false }
         let normalized = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
             .trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
-        return Self.modelQuestions.contains(normalized)
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
+            || Self.modelQuestions.contains(normalized)
     }
 
     func send() {
@@ -260,7 +263,7 @@ final class Workspace: ObservableObject {
         guard !input.isEmpty else { return }
         if canAnswerModelLocally {
             // A local settings lookup is not a CLI turn and must not mark a new session as resumable.
-            modelInfo = "이 대화에서 OpenRouter에 요청하도록 설정된 모델: " + modelLabel
+            modelInfo = "OpenRouter 모델: " + modelLabel
             text = ""
             return
         }

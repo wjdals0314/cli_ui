@@ -130,7 +130,7 @@ struct DeckView: View {
                 }.buttonStyle(.plain).font(.callout).disabled(state.sending)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .help(state.modelLabel)
+                    .help(state.provider == .openRouter ? "이 대화의 OpenRouter 요청 모델: " + state.modelLabel : state.modelLabel)
             }
             Label(state.demo ? "모의 응답" : "읽기 전용", systemImage: "lock")
                 .font(.caption.weight(.medium)).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)

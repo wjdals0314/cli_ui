@@ -164,18 +164,20 @@ enum DemoCheck {
         window.contentView = host
         window.setContentSize(NSSize(width: 900, height: 610))
         try await render(host, "router-chat")
-        let customModel = "nvidia/nemotron-3.5-super"
+        let customModel = "nvidia/nemotron-3.5-super-vl:free"
         guard !restored.saveRouterModel(token), restored.active?.id == router.id,
               restored.saveRouterModel(" " + customModel + " "), restored.active?.model == customModel,
               restored.active?.id != router.id, restored.active?.turns.isEmpty == true,
               restored.files.isEmpty, restored.text.isEmpty else { throw Failure.provider }
         let emptyID = restored.active?.id
         let savedCount = restored.chats.count
-        restored.text = "너 무슨 모델이야?"
-        restored.send()
-        guard !restored.sending, restored.modelInfo?.hasSuffix(customModel) == true,
-              restored.active?.id == emptyID, restored.active?.turns.isEmpty == true,
-              restored.chats.count == savedCount else { throw Failure.provider }
+        for lookup in ["너 무슨 모델이야?", "니 모델 알려줘", "/model"] {
+            restored.text = lookup
+            restored.send()
+            guard !restored.sending, restored.modelInfo == "OpenRouter 모델: " + customModel,
+                  restored.active?.id == emptyID, restored.active?.turns.isEmpty == true,
+                  restored.chats.count == savedCount else { throw Failure.provider }
+        }
         restored.text = "사용자 지정 모델"
         try await send(restored)
         guard restored.modelInfo == nil, restored.active?.turns.last?.text == "OpenRouter 시작"
