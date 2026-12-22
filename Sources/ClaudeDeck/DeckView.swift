@@ -225,7 +225,7 @@ struct DeckView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
                             VStack(alignment: .leading, spacing: 11) {
-                                Label(state.demo ? "Claude Code" : state.provider.title, systemImage: "terminal.fill")
+                                Label(responseLabel(turn), systemImage: "terminal.fill")
                                     .foregroundStyle(Palette.rust).fontWeight(.semibold)
                                 Text(verbatim: turn.text).textSelection(.enabled).lineSpacing(5)
                             }
@@ -243,6 +243,33 @@ struct DeckView: View {
             }
             .onChange(of: state.active?.turns.last?.id, initial: true) { proxy.scrollTo("bottom", anchor: .bottom) }
         }
+    }
+
+    private func responseLabel(_ turn: Turn) -> String {
+        guard !state.demo, let chat = state.active else { return "Claude Code" }
+        guard chat.provider != .console else { return chat.provider.title }
+        return chat.provider.title + " · " + (turn.model ?? chat.model)
+    }
+
+    private var modelMenu: some View {
+        Menu {
+            ForEach(OpenAIModel.presets) { model in
+                Button { state.saveOpenAIModel(model.id) } label: {
+                    if state.modelLabel == model.id { Label(model.title, systemImage: "checkmark") }
+                    else { Text(model.title) }
+                }
+            }
+        } label: {
+            Text(OpenAIModel.preset(state.modelLabel)?.title ?? state.modelLabel)
+                .font(.callout.weight(.medium))
+        }
+        .menuStyle(.borderlessButton)
+        .fixedSize()
+        .accessibilityIdentifier("composer-openai-model")
+        .accessibilityLabel("OpenAI 모델")
+        .accessibilityValue(state.modelLabel)
+        .help("다음 질문과 새 대화에 사용할 OpenAI 모델")
+        .disabled(state.sending || state.checking || !state.canSave)
     }
 
     private var composer: some View {
@@ -299,8 +326,12 @@ struct DeckView: View {
                     .help("첨부 파일 한 개의 수정안을 받아 확인한 뒤 적용")
                     .disabled(state.active == nil || state.sendingHere || state.checking)
                     Spacer()
-                    Text(state.sendingHere ? "중지" : state.sending ? "전송 불가" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
-                        .font(.caption).foregroundStyle(Palette.quiet).lineLimit(1)
+                    ViewThatFits(in: .horizontal) {
+                        Text(state.sendingHere ? "중지" : state.sending ? "전송 불가" : (state.active == nil ? "전송하려면 프로젝트를 선택하세요" : "↵ 전송 · ⇧↵ 줄바꿈"))
+                            .font(.caption).foregroundStyle(Palette.quiet).lineLimit(1).fixedSize()
+                        Color.clear.frame(width: 0, height: 0)
+                    }.layoutPriority(-1)
+                    if state.provider == .openAI && !state.demo { modelMenu }
                     if !state.reasoningOptions.isEmpty {
                         Menu {
                             ForEach(state.reasoningOptions) { effort in

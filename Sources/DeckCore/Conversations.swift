@@ -84,6 +84,7 @@ public struct Turn: Codable, Identifiable, Sendable {
     public let role: Role
     public let text: String
     public let files: [String]
+    public fileprivate(set) var model: String?
 
     public init(_ role: Role, text: String, files: [String] = []) {
         id = UUID()
@@ -98,7 +99,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
     public let id: UUID
     public let project: ProjectFolder
     public let provider: ChatProvider
-    public let model: String
+    public private(set) var model: String
     public private(set) var reasoning: OpenAIReasoning?
     public private(set) var turns: [Turn] = []
     public private(set) var updated = Date()
@@ -141,11 +142,27 @@ public struct Conversation: Codable, Identifiable, Sendable {
             model = try record.decode(String.self, forKey: .model)
             guard provider.accepts(model: model) else { throw DeckError.archive }
         }
+        // Older archives had one model per conversation. Freeze it before any model switch.
+        for index in turns.indices {
+            if let saved = turns[index].model {
+                guard provider.accepts(model: saved) else { throw DeckError.archive }
+            } else {
+                turns[index].model = model
+            }
+        }
         reasoning = try record.decodeIfPresent(OpenAIReasoning.self, forKey: .reasoning)
         if let reasoning {
             guard provider.reasoningOptions(for: model).contains(reasoning)
             else { throw DeckError.archive }
         }
+    }
+
+    @discardableResult
+    public mutating func setOpenAIModel(_ id: String) -> Bool {
+        guard provider == .openAI, let preset = OpenAIModel.preset(id) else { return false }
+        model = id
+        if let reasoning, !preset.efforts.contains(reasoning) { self.reasoning = nil }
+        return true
     }
 
     @discardableResult
@@ -157,6 +174,8 @@ public struct Conversation: Codable, Identifiable, Sendable {
     }
 
     public mutating func record(_ turn: Turn) {
+        var turn = turn
+        turn.model = model
         turns.append(turn)
         updated = Date()
     }

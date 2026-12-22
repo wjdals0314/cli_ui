@@ -159,11 +159,17 @@ enum DemoCheck {
         func set(_ value: Any?, forKey key: String) { values[key] = value as? String }
     }
 
-    private struct MockClient: Responding {
+    private actor MockClient: Responding {
+        private(set) var lastRequest: ClaudeRequest?
+
         func answer(_ request: ClaudeRequest) async throws -> String {
+            lastRequest = request
             if request.text.hasPrefix("지연") { try await Task.sleep(nanoseconds: 350_000_000) }
             _ = try request.payload()
-            guard request.files.isEmpty else { throw Failure.provider }
+            if request.provider != .console {
+                guard let flag = request.arguments.firstIndex(of: "--model"), request.arguments[flag + 1] == request.model
+                else { throw Failure.provider }
+            }
             if let effort = request.reasoning, request.provider != .openAI {
                 guard let flag = request.arguments.firstIndex(of: "--effort"), request.arguments[flag + 1] == effort.rawValue
                 else { throw Failure.provider }
@@ -174,12 +180,13 @@ enum DemoCheck {
 
     private static func checkOpenAI(_ paths: DeckPaths) async throws {
         let routerKeys = MockKeys(), openAIKeys = MockKeys(openAI: true)
+        let client = MockClient()
         let prefs = MockPreferences()
         let installed = Installation(brew: URL(fileURLWithPath: "/opt/homebrew/bin/brew"),
                                      claude: URL(fileURLWithPath: "/Example/bin/mock-claude"))
         func workspace() -> Workspace {
             Workspace(paths: paths, preferences: prefs, keys: routerKeys, openAIKeys: openAIKeys,
-                      responder: MockClient(), detectInstallation: { installed })
+                      responder: client, detectInstallation: { installed })
         }
         let state = workspace()
         await state.load()
@@ -247,12 +254,28 @@ enum DemoCheck {
               reopened.text == "이어서" else { throw Failure.provider }
         let composer = NSHostingView(rootView: DeckView(state: reopened))
         window.contentView = composer
-        window.setContentSize(NSSize(width: 900, height: 610))
+        window.setContentSize(NSSize(width: 880, height: 590))
+        let file = savedChat.project.url.appendingPathComponent("Sample.swift")
+        try Data("let sample = 1".utf8).write(to: file)
+        try reopened.attach([file])
+        guard reopened.saveOpenAIModel("gpt-6.1-terra"), reopened.active?.id == savedChat.id,
+              reopened.text == "이어서", reopened.files.first?.path == file.lastPathComponent,
+              reopened.selectedReasoning == .xhigh, reopened.active?.turns.first?.model == savedChat.model
+        else { throw Failure.provider }
         try await render(composer, "openai-effort-composer")
         try await send(reopened)
-        guard reopened.active?.id == savedChat.id,
+        guard let request = await client.lastRequest, request.provider == .openAI,
+              request.id == savedChat.id, request.resuming, request.model == "gpt-6.1-terra",
+              request.reasoning == .xhigh, request.files.count == 1,
+              reopened.active?.id == savedChat.id,
               reopened.active?.turns.last?.text == "OpenAI 재개",
-              try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == .xhigh
+              let archived = try History(paths: paths).load().first(where: { $0.id == savedChat.id }),
+              archived.reasoning == .xhigh, archived.turns.map(\.model) == [savedChat.model, savedChat.model, request.model, request.model]
+        else { throw Failure.provider }
+        guard reopened.selectReasoning(OpenAIReasoning.none), reopened.saveOpenAIModel("gpt-6-luna"),
+              reopened.selectedReasoning == OpenAIReasoning.none, reopened.saveOpenAIModel("gpt-6.2-sol"),
+              reopened.selectedReasoning == .high, !reopened.reasoningOptions.contains(.none),
+              reopened.active?.id == savedChat.id
         else { throw Failure.provider }
         guard reopened.selectReasoning(nil), reopened.selectedReasoning == .high,
               reopened.reasoningTitle(.high) == "High (Default)",

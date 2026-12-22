@@ -132,15 +132,16 @@ final class Workspace: ObservableObject {
 
     @discardableResult
     func saveOpenAIModel(_ id: String) -> Bool {
-        guard !demo, !sending, !checking, provider == .openAI, let model = OpenAIModel.preset(id)
+        guard !demo, !sending, !checking, canSave, provider == .openAI, let model = OpenAIModel.preset(id)
         else { return false }
-        let changed = active.map { $0.model != id } ?? false
+        if var chat = active, chat.model != id {
+            guard chat.setOpenAIModel(id), saveSettings(chat) else { return false }
+        }
         openAIModel = id
         if let openAIReasoning, !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(nil) }
         preferences?.set(id, forKey: Self.openAIModelPreference)
         modelInfo = nil
-        if changed { resetDraft() }
-        setupMessage = "새 대화에 사용할 모델을 저장했어요."
+        if setup { setupMessage = "다음 질문부터 \(model.title)로 요청해요." }
         return true
     }
 
@@ -182,6 +183,10 @@ final class Workspace: ObservableObject {
         }
         guard chat.reasoning != value else { return true }
         guard chat.setReasoning(value) else { return false }
+        return saveSettings(chat)
+    }
+
+    private func saveSettings(_ chat: Conversation) -> Bool {
         if let index = chats.firstIndex(where: { $0.id == chat.id }) {
             var updated = chats
             updated[index] = chat

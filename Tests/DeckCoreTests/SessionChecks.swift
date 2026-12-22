@@ -117,6 +117,19 @@ enum SessionChecks {
         }
         let old = try restore(legacy)
         try check(old.id == first.id && old.provider == .console && old.model == "default", "v1 기록 호환")
+        var legacyAI = legacy
+        legacyAI["provider"] = "openAI"
+        legacyAI["model"] = "gpt-6.1-terra"
+        legacyAI["turns"] = (legacy["turns"] as! [[String: Any]]).map { $0.filter { $0.key != "model" } }
+        var migrated = try restore(legacyAI)
+        for model in OpenAIModel.presets {
+            try check(migrated.setOpenAIModel(model.id), "모델 선택")
+            let next = ClaudeRequest(chat: migrated, files: [], text: "계속")
+            try check(next.arguments.suffix(2) == ["--resume", first.id.uuidString.lowercased()]
+                      && next.arguments.suffix(4).prefix(2) == ["--model", model.id]
+                      && migrated.turns.allSatisfy { $0.model == "gpt-6.1-terra" }, "이전 모델과 세션 보존")
+        }
+        try check(!first.setOpenAIModel(ChatProvider.openAI.model), "서로 다른 공급자의 모델 전환 차단")
         for invalid in [["provider": "openRouter"], ["model": "default"],
                         ["provider": "unknown", "model": "default"],
                         ["provider": "openRouter", "model": "default"],

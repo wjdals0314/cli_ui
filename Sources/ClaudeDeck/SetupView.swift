@@ -208,12 +208,12 @@ private struct OpenAISettings: View {
                     ForEach(OpenAIModel.presets) { Text($0.title).tag($0.id) }
                 }
                 Button("저장") { state.saveOpenAIModel(modelDraft) }
-                    .disabled(modelDraft == state.openAIModel)
+                    .disabled((modelDraft == state.openAIModel && modelDraft == state.modelLabel) || !state.canSave)
             }
-            Text("모델 변경은 새 대화부터 적용돼요. 추론 강도는 채팅창에서 선택할 수 있어요.")
+            Text("모델은 다음 질문과 새 대화에 적용돼요. 채팅창에서도 모델과 추론 강도를 선택할 수 있어요.")
                 .font(.caption).foregroundStyle(Palette.quiet)
         }
-        .onAppear { modelDraft = state.openAIModel }
+        .onAppear { modelDraft = OpenAIModel.preset(state.modelLabel)?.id ?? state.openAIModel }
         .onDisappear { draft = "" }
         .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)
