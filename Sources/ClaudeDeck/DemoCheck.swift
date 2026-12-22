@@ -256,6 +256,7 @@ enum DemoCheck {
         let composer = NSHostingView(rootView: DeckView(state: reopened))
         window.contentView = composer
         window.setContentSize(NSSize(width: 880, height: 590))
+        window.appearance = NSAppearance(named: .darkAqua)
         let file = savedChat.project.url.appendingPathComponent("Sample.swift")
         try Data("let sample = 1".utf8).write(to: file)
         try reopened.attach([file])
@@ -264,6 +265,8 @@ enum DemoCheck {
               reopened.selectedReasoning == .xhigh, reopened.active?.turns.first?.model == savedChat.model
         else { throw Failure.provider }
         try await render(composer, "openai-effort-composer")
+        guard composer.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua else { throw Failure.rendering }
+        window.appearance = NSAppearance(named: .aqua)
         try await send(reopened)
         guard let request = await client.lastRequest, request.provider == .openAI,
               request.id == savedChat.id, request.resuming, request.model == "gpt-6.1-terra",
@@ -286,6 +289,7 @@ enum DemoCheck {
               ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == .high
         else { throw Failure.provider }
         try await render(composer, "openai-default-composer")
+        guard composer.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .aqua else { throw Failure.rendering }
         try await checkProviderIsolation(reopened, client: client, workspace: workspace, host: composer,
                                          file: file, routerKey: routerKey, paths: paths)
         await reopened.deleteOpenAIKey()

@@ -22,6 +22,8 @@ struct ChatInput: NSViewRepresentable {
         input.isAutomaticQuoteSubstitutionEnabled = false
         input.isAutomaticDashSubstitutionEnabled = false
         input.font = .systemFont(ofSize: 15)
+        input.textColor = .textColor
+        input.insertionPointColor = .textColor
         input.drawsBackground = false
         input.textContainerInset = NSSize(width: 1, height: 5)
         input.isVerticallyResizable = true

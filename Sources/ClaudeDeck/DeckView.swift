@@ -2,13 +2,24 @@ import SwiftUI
 import DeckCore
 
 enum Palette {
+    private static func adaptive(_ light: NSColor, _ dark: NSColor) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light
+        })
+    }
+
     static let sidebar = Color(red: 0.11, green: 0.115, blue: 0.13)
     static let orange = Color(red: 1, green: 0.65, blue: 0.43)
-    static let ink = Color(red: 0.16, green: 0.155, blue: 0.15)
-    static let cream = Color(red: 0.978, green: 0.974, blue: 0.96)
-    static let rust = Color(red: 0.65, green: 0.26, blue: 0.11)
-    static let quiet = Color(red: 0.39, green: 0.39, blue: 0.38)
-    static let border = Color.black.opacity(0.12)
+    static let onOrange = Color(red: 0.16, green: 0.155, blue: 0.15)
+    static let ink = Color(nsColor: .labelColor)
+    static let canvas = adaptive(.init(srgbRed: 0.978, green: 0.974, blue: 0.96, alpha: 1),
+                                 .init(srgbRed: 0.14, green: 0.145, blue: 0.16, alpha: 1))
+    static let surface = adaptive(.white, .init(srgbRed: 0.19, green: 0.195, blue: 0.21, alpha: 1))
+    static let rust = adaptive(.init(srgbRed: 0.65, green: 0.26, blue: 0.11, alpha: 1),
+                               .init(srgbRed: 1, green: 0.68, blue: 0.48, alpha: 1))
+    static let success = adaptive(.init(srgbRed: 0.08, green: 0.45, blue: 0.22, alpha: 1), .systemGreen)
+    static let quiet = adaptive(.init(white: 0.38, alpha: 1), .init(white: 0.76, alpha: 1))
+    static let border = Color(nsColor: .separatorColor)
 }
 
 struct DeckView: View {
@@ -30,10 +41,9 @@ struct DeckView: View {
                 composer.frame(maxWidth: 760).padding(.horizontal, 26).padding(.bottom, 16)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .foregroundStyle(Palette.ink).background(Palette.cream)
+            .foregroundStyle(Palette.ink).background(Palette.canvas)
         }
         .frame(minWidth: 880, minHeight: 590)
-        .preferredColorScheme(.light)
         .tint(Palette.rust)
         .sheet(isPresented: $state.setup, onDismiss: { focusRequest += 1 }) { SetupView(state: state) }
         .sheet(item: $state.pendingEdit, onDismiss: { focusRequest += 1 }) { proposal in
@@ -72,7 +82,7 @@ struct DeckView: View {
                     Spacer()
                     Text("⌘ N").font(.caption.monospaced())
                 }
-                .padding(.horizontal, 13).frame(height: 40).foregroundStyle(Palette.ink)
+                .padding(.horizontal, 13).frame(height: 40).foregroundStyle(Palette.onOrange)
                 .background(Palette.orange, in: RoundedRectangle(cornerRadius: 10))
             }.disabled(state.checking).keyboardShortcut("n", modifiers: .command)
             Text("프로젝트").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
@@ -166,7 +176,7 @@ struct DeckView: View {
             Label(state.demo ? "모의 응답" : (state.editing ? "코드 수정" : "검토"),
                   systemImage: state.editing ? "pencil" : "doc.text.magnifyingglass")
                 .font(.caption.weight(.medium)).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
-                .background(.black.opacity(0.05), in: Capsule())
+                .background(Palette.ink.opacity(0.07), in: Capsule())
         }
         .lineLimit(1).padding(.horizontal, 26).frame(height: 60)
     }
@@ -186,7 +196,7 @@ struct DeckView: View {
                     Button { state.chooseProject() } label: {
                         Label("프로젝트 선택", systemImage: "folder.badge.plus")
                             .padding(.horizontal, 18).frame(height: 39)
-                            .foregroundStyle(.white).background(Palette.ink, in: RoundedRectangle(cornerRadius: 10))
+                            .foregroundStyle(Palette.canvas).background(Palette.ink, in: RoundedRectangle(cornerRadius: 10))
                     }.buttonStyle(.plain)
                 } else {
                     HStack {
@@ -199,7 +209,7 @@ struct DeckView: View {
                                 focusRequest += 1
                             } label: {
                                 Text(ask).padding(.horizontal, 12).frame(height: 33)
-                                    .background(.white, in: Capsule())
+                                    .background(Palette.surface, in: Capsule())
                                     .overlay(Capsule().strokeBorder(Palette.border))
                             }.buttonStyle(.plain)
                         }
@@ -221,7 +231,7 @@ struct DeckView: View {
                                     Label(path, systemImage: "paperclip").font(.caption.monospaced()).foregroundStyle(Palette.quiet)
                                 }
                                 Text(verbatim: turn.text).textSelection(.enabled)
-                            }.padding(15).background(.black.opacity(0.055), in: RoundedRectangle(cornerRadius: 15))
+                            }.padding(15).background(Palette.ink.opacity(0.07), in: RoundedRectangle(cornerRadius: 15))
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
                             VStack(alignment: .leading, spacing: 11) {
@@ -290,7 +300,7 @@ struct DeckView: View {
                     .font(.callout).foregroundStyle(Palette.ink)
                     .textSelection(.enabled)
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(.white, in: RoundedRectangle(cornerRadius: 10))
+                    .background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
             }
             if let error = state.notice {
                 Text(error).foregroundStyle(Palette.rust).font(.callout).textSelection(.enabled)
@@ -319,12 +329,12 @@ struct DeckView: View {
                     Button { state.chooseFiles() } label: {
                         Label(state.files.isEmpty ? "코드 첨부" : "파일 다시 선택", systemImage: "paperclip")
                             .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
-                            .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
+                            .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                     }.disabled(state.active == nil || state.sendingHere)
                     Button { state.toggleEditing() } label: {
                         Label("코드 수정", systemImage: state.editing ? "pencil.circle.fill" : "pencil.circle")
                             .font(.callout.weight(.medium)).padding(.vertical, 7).padding(.horizontal, 10)
-                            .background(state.editing ? Palette.orange.opacity(0.35) : Palette.cream,
+                            .background(state.editing ? Palette.orange.opacity(0.25) : Palette.canvas,
                                         in: RoundedRectangle(cornerRadius: 8))
                     }
                     .accessibilityValue(state.editing ? "켜짐" : "꺼짐")
@@ -349,7 +359,7 @@ struct DeckView: View {
                             Label(state.selectedReasoning.map(state.reasoningTitle) ?? "Reasoning effort", systemImage: "brain")
                                 .font(.callout.weight(.medium))
                                 .padding(.vertical, 7).padding(.horizontal, 9)
-                                .background(Palette.cream, in: RoundedRectangle(cornerRadius: 8))
+                                .background(Palette.canvas, in: RoundedRectangle(cornerRadius: 8))
                         }
                         .menuStyle(.borderlessButton)
                         .fixedSize()
@@ -362,7 +372,7 @@ struct DeckView: View {
                     }
                     Button { state.sendingHere ? state.stop() : state.send() } label: {
                         Image(systemName: state.sendingHere ? "stop.fill" : "arrow.up")
-                            .font(.headline.bold()).frame(width: 36, height: 36)
+                            .font(.headline.bold()).foregroundStyle(Palette.onOrange).frame(width: 36, height: 36)
                             .background(Palette.orange, in: Circle())
                     }
                     .accessibilityLabel(state.sendingHere ? "응답 중지" : "보내기")
@@ -372,7 +382,7 @@ struct DeckView: View {
                         state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
                 }
             }
-            .padding(16).buttonStyle(.plain).background(.white, in: RoundedRectangle(cornerRadius: 18))
+            .padding(16).buttonStyle(.plain).background(Palette.surface, in: RoundedRectangle(cornerRadius: 18))
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border).allowsHitTesting(false))
             .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
             Text(state.demo ? "예제 모드 · 네트워크 연결과 설치 없이 실행됩니다."
@@ -406,7 +416,7 @@ struct EditReview: View {
             }
         }
         .padding(22).frame(minWidth: 720, minHeight: 510)
-        .foregroundStyle(Palette.ink).background(Palette.cream)
+        .foregroundStyle(Palette.ink).background(Palette.canvas)
     }
 
     private func preview(_ title: String, _ content: String) -> some View {
@@ -417,7 +427,7 @@ struct EditReview: View {
                     .font(.system(size: 12, design: .monospaced)).textSelection(.enabled)
                     .padding(10).frame(maxWidth: .infinity, alignment: .topLeading)
             }
-            .background(.white, in: RoundedRectangle(cornerRadius: 8))
+            .background(Palette.surface, in: RoundedRectangle(cornerRadius: 8))
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }

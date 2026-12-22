@@ -15,7 +15,7 @@ struct SetupView: View {
                 ScrollView {
                     Text(verbatim: plan.script).font(.system(size: 12, design: .monospaced))
                         .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled).padding()
-                }.frame(height: 158).background(.white, in: RoundedRectangle(cornerRadius: 10))
+                }.frame(height: 158).background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))
                 Text("설치기의 확인과 macOS 인증은 직접 진행해 주세요. 앱은 비밀번호를 받지 않습니다.")
                     .font(.callout).foregroundStyle(Palette.quiet)
                 HStack {
@@ -67,7 +67,7 @@ struct SetupView: View {
                 }
             }
         }
-        .padding(22).frame(width: 560).background(Palette.cream).foregroundStyle(Palette.ink)
+        .padding(22).frame(width: 560).background(Palette.canvas).foregroundStyle(Palette.ink)
         .interactiveDismissDisabled(state.checking)
         .onDisappear { state.plan = nil }
     }
@@ -82,13 +82,13 @@ struct SetupView: View {
             }
             Spacer(minLength: 3)
             if step == .homebrew && info.brew != nil || step == .claude && info.claude != nil {
-                Label("설치됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green).font(.callout)
+                Label("설치됨", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.success).font(.callout)
             } else {
                 Button(step == .console ? "인증 안내" : "설치 안내") { state.preview(step) }
                     .disabled(!step.available(info) || state.checking)
             }
         }
-        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+        .padding(12).background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 
@@ -104,7 +104,7 @@ private struct RouterSettings: View {
                 Label("OpenRouter API 키", systemImage: "key").font(.headline)
                 Spacer()
                 if state.hasRouterKey {
-                    Label("키 저장됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("키 저장됨", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.success)
                 }
                 Link("키 발급", destination: URL(string: "https://openrouter.ai/settings/keys")!)
             }
@@ -142,7 +142,7 @@ private struct RouterSettings: View {
                 .font(.caption).foregroundStyle(Palette.quiet)
         }
         .onAppear { modelDraft = state.routerModel.id }
-        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+        .padding(12).background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)
         .onDisappear { draft = "" }
         .alert("OpenRouter 키를 삭제할까요?", isPresented: $confirmingDelete) {
@@ -169,7 +169,7 @@ private struct OpenAISettings: View {
             HStack {
                 Label("OpenAI API 키", systemImage: "key").font(.headline)
                 Spacer()
-                if state.hasOpenAIKey { Label("키 저장됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                if state.hasOpenAIKey { Label("키 저장됨", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.success) }
                 Link("키 발급", destination: URL(string: "https://platform.openai.com/api-keys")!)
             }
             Text("Claude 계정은 필요 없어요. 키는 이 Mac의 키체인에 저장되며, 첫 전송부터 OpenAI API 요금이 적용될 수 있어요.")
@@ -195,7 +195,7 @@ private struct OpenAISettings: View {
                 Label("LiteLLM", systemImage: "network").font(.headline)
                 Spacer()
                 if state.liteLLMInstalled {
-                    Label("설치됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                    Label("설치됨", systemImage: "checkmark.circle.fill").foregroundStyle(Palette.success)
                 } else {
                     Button("앱에서 설치") { confirmingInstall = true }.disabled(!state.openAIInstallAvailable)
                 }
@@ -215,7 +215,7 @@ private struct OpenAISettings: View {
         }
         .onAppear { modelDraft = OpenAIModel.preset(state.modelLabel)?.id ?? state.openAIModel }
         .onDisappear { draft = "" }
-        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+        .padding(12).background(Palette.surface, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)
         .alert("LiteLLM을 설치할까요?", isPresented: $confirmingInstall) {
             Button("취소", role: .cancel) {}
