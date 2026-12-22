@@ -215,6 +215,13 @@ struct DeckView: View {
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if let info = state.modelInfo {
+                Label(info, systemImage: "info.circle")
+                    .font(.callout).foregroundStyle(Palette.ink)
+                    .textSelection(.enabled)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(.white, in: RoundedRectangle(cornerRadius: 10))
+            }
             if let error = state.notice {
                 Text(error).foregroundStyle(Palette.rust).font(.callout).textSelection(.enabled)
             }
@@ -253,8 +260,8 @@ struct DeckView: View {
                     }
                     .accessibilityLabel(state.sending ? "응답 중지" : "보내기")
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(!state.sending && (!state.canSave || state.active == nil ||
-                        state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+                    .disabled(!state.sending && (!state.canAnswerModelLocally && (!state.canSave || state.active == nil ||
+                        state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
                 }
             }
             .padding(16).buttonStyle(.plain).background(.white, in: RoundedRectangle(cornerRadius: 18))

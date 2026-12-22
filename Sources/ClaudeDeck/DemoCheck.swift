@@ -164,16 +164,30 @@ enum DemoCheck {
         window.contentView = host
         window.setContentSize(NSSize(width: 900, height: 610))
         try await render(host, "router-chat")
-        let customModel = "openrouter/auto"
+        let customModel = "nvidia/nemotron-3.5-super"
         guard !restored.saveRouterModel(token), restored.active?.id == router.id,
               restored.saveRouterModel(" " + customModel + " "), restored.active?.model == customModel,
               restored.active?.id != router.id, restored.active?.turns.isEmpty == true,
               restored.files.isEmpty, restored.text.isEmpty else { throw Failure.provider }
+        let emptyID = restored.active?.id
+        let savedCount = restored.chats.count
+        restored.text = "너 무슨 모델이야?"
+        restored.send()
+        guard !restored.sending, restored.modelInfo?.hasSuffix(customModel) == true,
+              restored.active?.id == emptyID, restored.active?.turns.isEmpty == true,
+              restored.chats.count == savedCount else { throw Failure.provider }
         restored.text = "사용자 지정 모델"
         try await send(restored)
+        guard restored.modelInfo == nil, restored.active?.turns.last?.text == "OpenRouter 시작"
+        else { throw Failure.provider }
         let customID = restored.active?.id
         restored.switchTo(router)
         guard restored.modelLabel == router.model, restored.routerModel.id == customModel else { throw Failure.provider }
+        restored.text = "What model are you?"
+        restored.send()
+        guard restored.modelInfo?.hasSuffix(router.model) == true, !restored.sending,
+              restored.active?.turns.count == router.turns.count
+        else { throw Failure.provider }
         restored.start()
         guard restored.active?.model == customModel else { throw Failure.provider }
         let archived = try History(paths: paths).load()

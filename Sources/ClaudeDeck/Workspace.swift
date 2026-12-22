@@ -24,6 +24,7 @@ final class Workspace: ObservableObject {
     @Published var setup = false
     @Published var plan: SetupPlan?
     @Published var notice: String?
+    @Published private(set) var modelInfo: String?
     @Published var setupMessage: String?
     @Published var text = ""
     let demo: Bool
@@ -68,6 +69,7 @@ final class Workspace: ObservableObject {
         }
         let startsNewChat = active.map { $0.model != model.id } ?? false
         routerModel = model
+        modelInfo = nil
         preferences?.set(model.id, forKey: Self.routerModelPreference)
         if startsNewChat { resetDraft() }
         setupMessage = startsNewChat ? "모델을 저장하고 새 대화를 열었어요. 이전 대화는 원래 모델로 유지됩니다." : "새 대화에 사용할 모델을 저장했어요."
@@ -124,6 +126,7 @@ final class Workspace: ObservableObject {
 
     private func resetDraft() {
         active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel) }
+        modelInfo = nil
         rememberSelection()
         files = []
         text = ""
@@ -197,6 +200,7 @@ final class Workspace: ObservableObject {
             refreshRouterStatus()
         }
         active = chat
+        modelInfo = nil
         rememberSelection()
         files = []
         text = ""
@@ -234,12 +238,35 @@ final class Workspace: ObservableObject {
         if !sending { files.removeAll { $0.id == attachment.id } }
     }
 
+    private static let modelQuestions: Set<String> = [
+        "너 무슨 모델이야", "너는 무슨 모델이야", "넌 무슨 모델이야", "무슨 모델이야", "어떤 모델이야",
+        "너 어떤 모델이야", "너는 어떤 모델이야", "넌 어떤 모델이야", "너 무슨 모델 써",
+        "모델이 뭐야", "너 모델 뭐야", "너 모델이 뭐야", "지금 무슨 모델이야",
+        "지금 모델이 뭐야", "현재 모델이 뭐야", "모델 이름이 뭐야", "너의 모델은 뭐야",
+        "what model are you", "which model are you", "what model is this",
+        "what model are you using", "which model are you using", "what is your model", "what's your model"
+    ]
+
+    var canAnswerModelLocally: Bool {
+        guard !demo, provider == .openRouter, files.isEmpty else { return false }
+        let normalized = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
+            .trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        return Self.modelQuestions.contains(normalized)
+    }
+
     func send() {
-        guard !sending, !checking, task == nil, canSave, let chat = active, chat.provider == provider else { return }
-        refreshRouterStatus()
-        guard ready else { setup = true; return }
+        guard !sending, !checking, task == nil else { return }
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
+        if canAnswerModelLocally {
+            // A local settings lookup is not a CLI turn and must not mark a new session as resumable.
+            modelInfo = "이 대화에서 OpenRouter에 요청하도록 설정된 모델: " + modelLabel
+            text = ""
+            return
+        }
+        guard canSave, let chat = active, chat.provider == provider else { return }
+        refreshRouterStatus()
+        guard ready else { setup = true; return }
         let request = ClaudeRequest(chat: chat, files: files, text: input)
         do { _ = try request.payload() }
         catch { notice = error.localizedDescription; return }
@@ -250,6 +277,7 @@ final class Workspace: ObservableObject {
         files = []
         text = ""
         notice = nil
+        modelInfo = nil
         sending = true
         task = Task {
             defer { sending = false; task = nil }
