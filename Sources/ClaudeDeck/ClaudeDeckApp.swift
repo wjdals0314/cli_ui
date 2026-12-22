@@ -10,7 +10,7 @@ enum Entry {
         if CommandLine.arguments.contains("--check-demo") {
             do {
                 try await DemoCheck.run()
-                print("PASS  ClaudeDeck 예제 전송, 새 대화, 저장·복원, 재개, 화면 렌더링")
+                print("PASS  ClaudeDeck 설치 미리보기와 취소, 예제 전송, 새 대화, 저장·복원, 재개, 화면 렌더링")
             } catch {
                 print("FAIL  예제 검사 실패", error)
                 exit(1)

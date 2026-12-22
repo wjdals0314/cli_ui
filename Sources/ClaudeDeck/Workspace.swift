@@ -20,12 +20,15 @@ final class Workspace: ObservableObject {
     let paths: DeckPaths
     private let client: any Responding
     private let archive: History
+    private let detectInstallation: @Sendable () -> Installation
     private var task: Task<Void, Never>?
     private var loaded = false
 
-    init(paths: DeckPaths, demo: Bool = false) {
+    init(paths: DeckPaths, demo: Bool = false,
+         detectInstallation: @escaping @Sendable () -> Installation = { Installation.inspect() }) {
         self.paths = paths
         self.demo = demo
+        self.detectInstallation = detectInstallation
         self.archive = History(paths: paths)
         if demo { self.client = ExampleClient() }
         else { self.client = ClaudeClient(paths: paths) }
@@ -53,7 +56,7 @@ final class Workspace: ObservableObject {
     func refresh() async {
         guard !demo, !checking else { return }
         checking = true
-        installation = await Task.detached(priority: .userInitiated) { Installation.inspect() }.value
+        installation = await Task.detached(priority: .userInitiated, operation: detectInstallation).value
         checking = false
     }
 

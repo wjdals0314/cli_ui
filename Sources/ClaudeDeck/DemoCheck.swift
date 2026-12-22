@@ -5,13 +5,14 @@ import SwiftUI
 // Explicit offline self-check for both SwiftPM and the packaged executable.
 @MainActor
 enum DemoCheck {
-    enum Failure: Error { case rendering, conversation }
+    enum Failure: Error { case rendering, conversation, setup }
 
     static func run() async throws {
         _ = NSApplication.shared
         let fm = FileManager.default
         let paths = DeckPaths(root: fm.temporaryDirectory.appendingPathComponent("DeckCheck-\(UUID())"))
         defer { try? fm.removeItem(at: paths.root) }
+        try await checkSetup(paths)
         let state = Workspace(paths: paths, demo: true)
         await state.load()
         guard let first = state.active, state.files.count == 1 else { throw Failure.conversation }
@@ -42,6 +43,25 @@ enum DemoCheck {
         window.orderOut(nil)
     }
 
+    private static func checkSetup(_ paths: DeckPaths) async throws {
+        let state = Workspace(paths: paths, detectInstallation: { Installation(brew: nil, claude: nil) })
+        await state.load()
+        guard state.setup, !state.ready, state.plan == nil else { throw Failure.setup }
+        let host = NSHostingView(rootView: SetupView(state: state).preferredColorScheme(.light))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        try await render(host, "setup", minimum: (550, 300))
+        state.preview(.homebrew)
+        guard state.plan?.step == .homebrew else { throw Failure.setup }
+        window.setContentSize(host.fittingSize)
+        try await render(host, "preview", minimum: (550, 300))
+        state.plan = nil
+        guard !FileManager.default.fileExists(atPath: paths.root.appendingPathComponent("Setup").path)
+        else { throw Failure.setup }
+    }
+
     private static func send(_ state: Workspace) async throws {
         state.send()
         for _ in 0..<100 where state.sending { try await Task.sleep(nanoseconds: 30_000_000) }
@@ -49,12 +69,12 @@ enum DemoCheck {
         else { throw Failure.conversation }
     }
 
-    private static func render(_ host: NSView, _ label: String) async throws {
+    private static func render(_ host: NSView, _ label: String, minimum: (Int, Int) = (880, 590)) async throws {
         host.layoutSubtreeIfNeeded()
         try await Task.sleep(nanoseconds: 200_000_000)
         guard let image = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { throw Failure.rendering }
         host.cacheDisplay(in: host.bounds, to: image)
-        guard image.pixelsWide >= 880, image.pixelsHigh >= 590 else { throw Failure.rendering }
+        guard image.pixelsWide >= minimum.0, image.pixelsHigh >= minimum.1 else { throw Failure.rendering }
         if CommandLine.arguments.contains("--save-demo-images") {
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("ClaudeDeck-\(label)-\(UUID()).png")
             try image.representation(using: .png, properties: [:])?.write(to: url, options: .withoutOverwriting)
