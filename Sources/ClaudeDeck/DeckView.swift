@@ -82,6 +82,9 @@ struct DeckView: View {
                         Button { state.switchTo(chat) } label: {
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(verbatim: chat.title).lineLimit(1).font(.body.weight(.medium))
+                                if !state.demo {
+                                    Text(chat.provider.title).font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
+                                }
                                 HStack {
                                     Text(chat.project.url.lastPathComponent).lineLimit(1)
                                     Spacer()
@@ -106,7 +109,7 @@ struct DeckView: View {
             Button { state.setup = true } label: {
                 HStack(spacing: 9) {
                     Circle().fill(state.ready ? Color.mint : Palette.orange).frame(width: 8, height: 8)
-                    Text(state.demo ? "오프라인 예제" : (state.ready ? "CLI 설치 확인됨" : "시작 설정"))
+                    Text(state.demo ? "오프라인 예제" : (state.ready ? state.provider.title : "시작 설정"))
                     Spacer()
                     Image(systemName: "gearshape")
                 }.padding(.horizontal, 4).frame(height: 32).contentShape(Rectangle())
@@ -123,6 +126,15 @@ struct DeckView: View {
             Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Palette.quiet)
             Text(state.active?.title ?? "새 대화").fontWeight(.semibold)
             Spacer(minLength: 6)
+            if !state.demo {
+                Button { state.setup = true } label: {
+                    HStack(spacing: 5) {
+                        Text(state.provider.title + " · " + state.provider.modelTitle)
+                        Image(systemName: "chevron.down").font(.caption2)
+                    }.fixedSize()
+                }.buttonStyle(.plain).font(.callout).disabled(state.sending)
+                    .help(state.provider.model)
+            }
             Label(state.demo ? "모의 응답" : "읽기 전용", systemImage: "lock")
                 .font(.caption.weight(.medium)).fixedSize().padding(.horizontal, 10).padding(.vertical, 6)
                 .background(.black.opacity(0.05), in: Capsule())
@@ -184,7 +196,8 @@ struct DeckView: View {
                             .frame(maxWidth: .infinity, alignment: .trailing)
                         } else {
                             VStack(alignment: .leading, spacing: 11) {
-                                Label("Claude Code", systemImage: "terminal.fill").foregroundStyle(Palette.rust).fontWeight(.semibold)
+                                Label(state.demo ? "Claude Code" : state.provider.title, systemImage: "terminal.fill")
+                                    .foregroundStyle(Palette.rust).fontWeight(.semibold)
                                 Text(verbatim: turn.text).textSelection(.enabled).lineSpacing(5)
                             }
                         }
@@ -244,7 +257,7 @@ struct DeckView: View {
             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(Palette.border))
             .shadow(color: .black.opacity(0.04), radius: 12, y: 4)
             Text(state.demo ? "예제 모드 · 네트워크 연결과 설치 없이 실행됩니다."
-                 : "질문과 선택한 파일 전체를 Claude Code로 전송합니다. API 요금이 발생할 수 있어요.")
+                 : "질문과 선택한 파일 전체를 \(state.provider.title)로 전송합니다. API 요금이 발생할 수 있어요.")
                 .font(.caption).foregroundStyle(Palette.quiet).frame(maxWidth: .infinity)
         }
     }

@@ -11,6 +11,8 @@ final class Workspace: ObservableObject {
     @Published private(set) var sending = false
     @Published private(set) var checking = false
     @Published private(set) var canSave = true
+    @Published private(set) var provider: ChatProvider = .console
+    @Published private(set) var hasRouterKey = false
     @Published var setup = false
     @Published var plan: SetupPlan?
     @Published var notice: String?
@@ -21,29 +23,36 @@ final class Workspace: ObservableObject {
     private let client: any Responding
     private let archive: History
     private let detectInstallation: @Sendable () -> Installation
+    private let keys: any RouterKeyStore
+    private let preferences: UserDefaults?
+    private static let providerPreference = "ClaudeDeck.selectedProvider"
     private var task: Task<Void, Never>?
     private var loaded = false
 
-    init(paths: DeckPaths, demo: Bool = false,
+    init(paths: DeckPaths, demo: Bool = false, preferences: UserDefaults? = nil,
+         keys: any RouterKeyStore = KeychainRouterKeyStore(), responder: (any Responding)? = nil,
          detectInstallation: @escaping @Sendable () -> Installation = { Installation.inspect() }) {
         self.paths = paths
         self.demo = demo
         self.detectInstallation = detectInstallation
+        self.keys = keys
+        self.preferences = demo ? nil : preferences
         self.archive = History(paths: paths)
         if demo { self.client = ExampleClient() }
-        else { self.client = ClaudeClient(paths: paths) }
+        else { self.client = responder ?? ClaudeClient(paths: paths, keyStore: keys) }
     }
 
-    var ready: Bool {
-        demo || (try? installation?.executable()) != nil
-    }
+    var cliReady: Bool { (try? installation?.executable()) != nil }
+    var ready: Bool { demo || (cliReady && (provider == .console || hasRouterKey)) }
 
     func load() async {
         guard !loaded else { return }
         loaded = true
         do {
             chats = try archive.load()
-            active = chats.first
+            let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
+            provider = preferred ?? chats.first?.provider ?? .console
+            active = chats.first?.provider == provider ? chats.first : nil
             if demo && active == nil { try prepareExample() }
         } catch {
             canSave = false
@@ -57,7 +66,62 @@ final class Workspace: ObservableObject {
         guard !demo, !checking else { return }
         checking = true
         installation = await Task.detached(priority: .userInitiated, operation: detectInstallation).value
+        refreshRouterStatus()
         checking = false
+    }
+
+    private func refreshRouterStatus() {
+        guard !demo, provider == .openRouter else { return }
+        do { hasRouterKey = try keys.contains() }
+        catch {
+            hasRouterKey = false
+            setupMessage = RouterKeyError.unavailable.localizedDescription
+        }
+    }
+
+    func selectProvider(_ value: ChatProvider) {
+        guard !demo, !sending, !checking, provider != value else { return }
+        plan = nil
+        setupMessage = nil
+        provider = value
+        preferences?.set(value.rawValue, forKey: Self.providerPreference)
+        resetDraft()
+        refreshRouterStatus()
+    }
+
+    private func resetDraft() {
+        active = active.map { Conversation(project: $0.project, provider: provider) }
+        files = []
+        text = ""
+        notice = nil
+    }
+
+    // A connection here is local. Authentication happens only on an explicit Send.
+    func connectRouter(_ value: String) async {
+        guard !demo, !sending, !checking, provider == .openRouter else { return }
+        checking = true
+        defer { checking = false }
+        do {
+            let token = try RouterKey.validated(value)
+            try await Task.detached { [keys] in try keys.save(token) }.value
+            if hasRouterKey || active?.turns.isEmpty == false { resetDraft() }
+            hasRouterKey = true
+            setupMessage = "키체인에 저장했어요. 실제 인증은 질문을 보낼 때 진행됩니다."
+        } catch {
+            setupMessage = (error as? RouterKeyError ?? .unavailable).localizedDescription
+        }
+    }
+
+    func deleteRouterKey() async {
+        guard !demo, !sending, !checking, provider == .openRouter else { return }
+        checking = true
+        defer { checking = false }
+        do {
+            try await Task.detached { [keys] in try keys.delete() }.value
+            hasRouterKey = false
+            resetDraft()
+            setupMessage = "이 Mac의 ClaudeDeck 키체인 항목을 삭제했어요."
+        } catch { setupMessage = RouterKeyError.unavailable.localizedDescription }
     }
 
     func chooseProject() {
@@ -77,11 +141,18 @@ final class Workspace: ObservableObject {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
         if active?.turns.isEmpty == true && active?.project == project { return }
-        switchTo(Conversation(project: project))
+        switchTo(Conversation(project: project, provider: provider))
     }
 
     func switchTo(_ chat: Conversation) {
-        guard !sending, active?.id != chat.id else { return }
+        guard !sending, !checking, active?.id != chat.id else { return }
+        if provider != chat.provider {
+            guard !demo else { return }
+            provider = chat.provider
+            preferences?.set(provider.rawValue, forKey: Self.providerPreference)
+            setupMessage = nil
+            refreshRouterStatus()
+        }
         active = chat
         files = []
         text = ""
@@ -92,7 +163,7 @@ final class Workspace: ObservableObject {
         guard !sending, let project = active?.project else { return }
         do {
             if demo {
-                files = try project.select([project.url.appendingPathComponent("Greeting.swift")])
+                try attach([project.url.appendingPathComponent("Greeting.swift")])
             } else {
                 try project.validate()
                 let panel = NSOpenPanel()
@@ -104,10 +175,15 @@ final class Workspace: ObservableObject {
                 panel.allowsMultipleSelection = true
                 panel.resolvesAliases = false
                 guard panel.runModal() == .OK else { return }
-                files = try project.select(panel.urls)
+                try attach(panel.urls)
             }
             notice = nil
         } catch { notice = error.localizedDescription }
+    }
+
+    func attach(_ urls: [URL]) throws {
+        guard !sending, let project = active?.project else { throw DeckError.invalidInput }
+        files = try project.select(urls)
     }
 
     func remove(_ attachment: Attachment) {
@@ -115,7 +191,8 @@ final class Workspace: ObservableObject {
     }
 
     func send() {
-        guard !sending, task == nil, canSave, let chat = active else { return }
+        guard !sending, !checking, task == nil, canSave, let chat = active, chat.provider == provider else { return }
+        refreshRouterStatus()
         guard ready else { setup = true; return }
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
@@ -139,6 +216,11 @@ final class Workspace: ObservableObject {
                 _ = persist(pending)
             } catch is CancellationError {
                 notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
+            } catch let error as RouterKeyError {
+                hasRouterKey = false
+                notice = error.localizedDescription
+                setupMessage = notice
+                setup = true
             } catch {
                 notice = error is DeckError || error is ProcessFailure
                     ? error.localizedDescription : "요청을 완료하지 못했어요. CLI 설치와 첨부 파일을 확인해 주세요."
@@ -161,13 +243,14 @@ final class Workspace: ObservableObject {
     }
 
     func preview(_ step: SetupStep) {
-        guard !demo, !sending, let installation else { return }
+        guard !demo, !sending, !checking, let installation, step != .console || provider == .console else { return }
         do { plan = try SetupPlan(step, installed: installation, paths: paths); setupMessage = nil }
         catch { setupMessage = error.localizedDescription }
     }
 
     func approve(_ shown: SetupPlan) async {
-        guard !demo, !sending, !checking, plan?.id == shown.id else { return }
+        guard !demo, !sending, !checking, plan?.id == shown.id,
+              shown.step != .console || provider == .console else { return }
         plan = nil
         checking = true
         defer { checking = false }
