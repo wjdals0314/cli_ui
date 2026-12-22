@@ -150,7 +150,7 @@ final class Workspace: ObservableObject {
         guard !demo, !sending, !checking, canSave, provider == .openAI, let model = OpenAIModel.preset(id)
         else { return false }
         if var chat = active, chat.model != id {
-            guard chat.setOpenAIModel(id), saveSettings(chat) else { return false }
+            guard chat.setOpenAIModel(id), saveChanges(chat) else { return false }
         }
         openAIModel = id
         if let openAIReasoning, !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(nil) }
@@ -198,10 +198,10 @@ final class Workspace: ObservableObject {
         }
         guard chat.reasoning != value else { return true }
         guard chat.setReasoning(value) else { return false }
-        return saveSettings(chat)
+        return saveChanges(chat)
     }
 
-    private func saveSettings(_ chat: Conversation) -> Bool {
+    private func saveChanges(_ chat: Conversation) -> Bool {
         if let index = chats.firstIndex(where: { $0.id == chat.id }) {
             var updated = chats
             updated[index] = chat
@@ -491,11 +491,11 @@ final class Workspace: ObservableObject {
 
     func applyEdit(_ proposal: EditProposal) {
         guard !sendingHere, !checking, pendingEdit?.id == proposal.id,
-              let chat = active, chat.id == proposal.sessionID else { return }
+              var chat = active, chat.id == proposal.sessionID else { return }
         do {
-            try proposal.apply(in: chat.project)
+            try chat.applyEdit(proposal)
             pendingEdit = nil
-            notice = "‘" + proposal.original.path + "’에 수정안을 적용했어요."
+            notice = saveChanges(chat) ? nil : "수정안을 파일에 적용했지만 대화 기록에 적용 결과를 저장하지 못했어요."
             // Reload the applied file so a follow-up edit uses the current snapshot.
             files = (try? chat.project.select([chat.project.url.appendingPathComponent(proposal.original.path)])) ?? []
         } catch {
@@ -551,7 +551,7 @@ final class Workspace: ObservableObject {
                 if request.proposesEdit {
                     do {
                         let change = try EditProposal(result: result, request: request)
-                        pending.record(Turn(.assistant, text: "수정안 · " + change.summary + "\n아직 파일에는 적용하지 않았어요."))
+                        pending.record(Turn(proposal: change))
                         if persist(pending) { drafts[request.id, default: Draft()].pendingEdit = change }
                     } catch {
                         pending.record(Turn(.assistant, text: "적용할 수 있는 수정안을 받지 못했어요. 원본은 변경하지 않았습니다."))

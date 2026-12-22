@@ -85,12 +85,20 @@ public struct Turn: Codable, Identifiable, Sendable {
     public let text: String
     public let files: [String]
     public fileprivate(set) var model: String?
+    public fileprivate(set) var appliedFile: String?
 
     public init(_ role: Role, text: String, files: [String] = []) {
         id = UUID()
         self.role = role
         self.text = text
         self.files = files
+    }
+
+    public init(proposal: EditProposal) {
+        id = proposal.id
+        role = .assistant
+        text = "수정안 · " + proposal.summary
+        files = []
     }
 }
 
@@ -178,6 +186,14 @@ public struct Conversation: Codable, Identifiable, Sendable {
         turn.model = model
         turns.append(turn)
         updated = Date()
+    }
+
+    public mutating func applyEdit(_ proposal: EditProposal) throws {
+        guard id == proposal.sessionID, let index = turns.indices.last,
+              turns[index].id == proposal.id, turns[index].role == .assistant,
+              turns[index].appliedFile == nil else { throw DeckError.invalidEdit }
+        try proposal.apply(in: project)
+        turns[index].appliedFile = proposal.original.path
     }
 }
 

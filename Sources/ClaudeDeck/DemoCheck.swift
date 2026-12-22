@@ -101,7 +101,11 @@ enum DemoCheck {
         state.applyEdit(approved)
         guard state.active?.id == chat.id, state.pendingEdit == nil,
               try String(contentsOf: url, encoding: .utf8).contains("안녕하세요"),
-              state.files.first?.text == approved.replacement else { throw Failure.conversation }
+              state.files.first?.text == approved.replacement,
+              let stored = try History(paths: paths).load().first(where: { $0.id == chat.id }),
+              stored.turns.first(where: { $0.id == cancelled.id })?.appliedFile == nil,
+              stored.turns.last?.id == approved.id, stored.turns.last?.appliedFile == file.path,
+              stored.turns.last?.text.contains("아직 파일") == false else { throw Failure.conversation }
     }
 
     private static func composer(in view: NSView) -> ComposerTextView? {

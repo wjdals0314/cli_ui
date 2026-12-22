@@ -238,6 +238,10 @@ struct DeckView: View {
                                 Label(responseLabel(turn), systemImage: "terminal.fill")
                                     .foregroundStyle(Palette.rust).fontWeight(.semibold)
                                 Text(verbatim: turn.text).textSelection(.enabled).lineSpacing(5)
+                                if let path = turn.appliedFile {
+                                    Label(path + " 수정 완료", systemImage: "checkmark.circle.fill")
+                                        .font(.callout).foregroundStyle(Palette.success)
+                                }
                             }
                         }
                     }
@@ -252,6 +256,7 @@ struct DeckView: View {
                 .frame(maxWidth: 760, alignment: .leading).padding(26).frame(maxWidth: .infinity)
             }
             .onChange(of: state.displayedChat?.turns.last?.id, initial: true) { proxy.scrollTo("bottom", anchor: .bottom) }
+            .onChange(of: state.displayedChat?.turns.last?.appliedFile) { proxy.scrollTo("bottom", anchor: .bottom) }
         }
     }
 
