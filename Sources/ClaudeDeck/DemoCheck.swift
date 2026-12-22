@@ -286,6 +286,7 @@ enum DemoCheck {
         let file = savedChat.project.url.appendingPathComponent("Sample.swift")
         try Data("let sample = 1".utf8).write(to: file)
         try reopened.attach([file])
+        try checkLocalModel(reopened)
         guard reopened.saveOpenAIModel("gpt-6.1-terra"), reopened.active?.id == savedChat.id,
               reopened.text == "이어서", reopened.files.first?.path == file.lastPathComponent,
               reopened.selectedReasoning == .xhigh, reopened.active?.turns.first?.model == savedChat.model
@@ -429,6 +430,7 @@ enum DemoCheck {
         try await send(state)
         guard let first = state.active, first.turns.last?.text == "Claude Console 시작" else { throw Failure.provider }
         try state.attach([file])
+        try checkLocalModel(state)
         state.text = "보내지 않을 내용"
         state.selectProvider(.openRouter)
         guard state.selectedReasoning == .high, state.reasoningTitle(.high) == "High (Default)",
@@ -473,6 +475,7 @@ enum DemoCheck {
         guard restored.provider == .openRouter, restored.active?.id == router.id, restored.selectedReasoning == .high else { throw Failure.provider }
         restored.switchTo(first)
         try restored.attach([file])
+        try checkLocalModel(restored)
         restored.text = "초안"
         let oldInput = restored.composerText
         restored.switchTo(router)
@@ -579,6 +582,19 @@ enum DemoCheck {
         try await send(restored)
         guard restored.active?.id == first.id, restored.active?.turns.last?.text == "Claude Console 재개",
               restored.chats.count == 3 else { throw Failure.provider }
+    }
+
+    private static func checkLocalModel(_ state: Workspace) throws {
+        let current = state.active
+        let files = state.files
+        let draft = state.text
+        state.text = "  /MODEL  "
+        state.send()
+        guard !state.sending, state.active?.id == current?.id,
+              state.active?.turns.count == current?.turns.count,
+              state.modelInfo == state.provider.title + " 모델: " + state.modelLabel,
+              !files.isEmpty, state.files.map(\.id) == files.map(\.id) else { throw Failure.isolation }
+        state.text = draft
     }
 
     private static func checkSetup(_ paths: DeckPaths) async throws {

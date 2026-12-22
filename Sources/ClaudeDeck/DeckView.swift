@@ -303,6 +303,7 @@ struct DeckView: View {
             if let info = state.modelInfo {
                 Label(info, systemImage: "info.circle")
                     .font(.callout).foregroundStyle(Palette.ink)
+                    .fixedSize(horizontal: false, vertical: true).help(info)
                     .textSelection(.enabled)
                     .padding(10).frame(maxWidth: .infinity, alignment: .leading)
                     .background(Palette.surface, in: RoundedRectangle(cornerRadius: 10))

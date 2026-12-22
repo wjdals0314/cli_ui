@@ -507,8 +507,7 @@ final class Workspace: ObservableObject {
     }
 
     var canAnswerModelLocally: Bool {
-        !demo && provider != .console && files.isEmpty
-            && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
+        !demo && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
     }
 
     func send() {
@@ -516,7 +515,7 @@ final class Workspace: ObservableObject {
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
         if canAnswerModelLocally {
-            // A local settings lookup is not a CLI turn and must not mark a new session as resumable.
+            // A settings lookup must never send the selected files or start a CLI session.
             modelInfo = provider.title + " 모델: " + modelLabel
             text = ""
             return
