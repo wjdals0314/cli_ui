@@ -207,6 +207,22 @@ final class Workspace: ObservableObject {
         notice = nil
     }
 
+    var canDeleteChat: Bool { canSave && !sending && !checking && task == nil }
+
+    @discardableResult
+    func deleteChat(_ id: UUID) -> Bool {
+        guard canDeleteChat, chats.contains(where: { $0.id == id }) else { return false }
+        let remaining = chats.filter { $0.id != id }
+        do { try archive.save(remaining) }
+        catch {
+            notice = "대화를 삭제하지 못했어요. 최근 대화는 그대로 유지했어요."
+            return false
+        }
+        chats = remaining
+        if active?.id == id { resetDraft() }
+        return true
+    }
+
     func chooseFiles() {
         guard !sending, let project = active?.project else { return }
         do {

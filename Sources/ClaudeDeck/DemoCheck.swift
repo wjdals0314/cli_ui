@@ -5,7 +5,7 @@ import SwiftUI
 // Explicit offline self-check for both SwiftPM and the packaged executable.
 @MainActor
 enum DemoCheck {
-    enum Failure: Error { case rendering, conversation, setup, provider, typing }
+    enum Failure: Error { case rendering, conversation, setup, provider, typing, deletion }
 
     static func run() async throws {
         _ = NSApplication.shared
@@ -41,6 +41,21 @@ enum DemoCheck {
         host.rootView = DeckView(state: restored)
         window.setContentSize(NSSize(width: 900, height: 625))
         try await render(host, "resumed")
+        guard let other = restored.chats.first(where: { $0.id != first.id }) else { throw Failure.deletion }
+        restored.text = "작성 중인 초안"
+        guard restored.deleteChat(other.id), restored.chats.map(\.id) == [first.id],
+              restored.active?.id == first.id, restored.text == "작성 중인 초안",
+              try History(paths: paths).load().map(\.id) == [first.id]
+        else { throw Failure.deletion }
+        guard restored.deleteChat(first.id), !restored.deleteChat(first.id),
+              restored.chats.isEmpty, restored.active?.id != first.id,
+              restored.active?.project == first.project, restored.active?.turns.isEmpty == true,
+              restored.text.isEmpty, try History(paths: paths).load().isEmpty
+        else { throw Failure.deletion }
+        let reopened = Workspace(paths: paths, demo: true)
+        await reopened.load()
+        guard reopened.chats.isEmpty, reopened.active?.id != first.id else { throw Failure.deletion }
+        try await render(host, "deleted")
         window.orderOut(nil)
     }
 

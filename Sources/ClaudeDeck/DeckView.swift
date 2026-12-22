@@ -14,6 +14,7 @@ enum Palette {
 struct DeckView: View {
     @ObservedObject var state: Workspace
     @ViewState private var focusRequest = 0
+    @ViewState private var pendingDeletion: Conversation? = nil
 
     var body: some View {
         HStack(spacing: 0) {
@@ -35,6 +36,17 @@ struct DeckView: View {
         .preferredColorScheme(.light)
         .tint(Palette.rust)
         .sheet(isPresented: $state.setup, onDismiss: { focusRequest += 1 }) { SetupView(state: state) }
+        .alert("최근 대화에서 삭제할까요?", isPresented: Binding(
+            get: { pendingDeletion != nil },
+            set: { if !$0 { pendingDeletion = nil } }
+        ), presenting: pendingDeletion) { chat in
+            Button("취소", role: .cancel) {}
+            Button("삭제", role: .destructive) { state.deleteChat(chat.id) }
+        } message: { chat in
+            Text(verbatim: "‘" + chat.title + "’의 앱 기록을 삭제합니다. CLI 자체 기록은 그대로 남습니다."
+                 + (state.active?.id == chat.id && (!state.text.isEmpty || !state.files.isEmpty)
+                    ? " 작성 중인 내용과 첨부 선택도 비워집니다." : ""))
+        }
         .onChange(of: state.active?.id) {
             if !state.setup { focusRequest += 1 }
         }
@@ -80,23 +92,36 @@ struct DeckView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     ForEach(state.chats) { chat in
-                        Button { state.switchTo(chat) } label: {
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(verbatim: chat.title).lineLimit(1).font(.body.weight(.medium))
-                                if !state.demo {
-                                    Text(chat.provider.title).font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
+                        HStack(spacing: 0) {
+                            Button { state.switchTo(chat) } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(verbatim: chat.title).lineLimit(1).font(.body.weight(.medium))
+                                    if !state.demo {
+                                        Text(chat.provider.title).font(.caption.weight(.medium)).foregroundStyle(Palette.orange)
+                                    }
+                                    HStack {
+                                        Text(chat.project.url.lastPathComponent).lineLimit(1)
+                                        Spacer()
+                                        Text(chat.updated.formatted(.dateTime.locale(Locale(identifier: "ko_KR")).month().day())).fixedSize()
+                                    }.font(.caption).foregroundStyle(.white.opacity(0.65))
                                 }
-                                HStack {
-                                    Text(chat.project.url.lastPathComponent).lineLimit(1)
-                                    Spacer()
-                                    Text(chat.updated.formatted(.dateTime.locale(Locale(identifier: "ko_KR")).month().day())).fixedSize()
-                                }.font(.caption).foregroundStyle(.white.opacity(0.65))
+                                .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }.disabled(state.sending)
+                            Button { pendingDeletion = chat } label: {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.white.opacity(0.7))
+                                    .frame(width: 32, height: 36)
+                                    .contentShape(Rectangle())
                             }
-                            .padding(11).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.white.opacity(chat.id == state.active?.id ? 0.105 : 0),
-                                        in: RoundedRectangle(cornerRadius: 9))
-                            .contentShape(Rectangle())
-                        }.disabled(state.sending)
+                            .accessibilityLabel(Text(verbatim: chat.title + " 삭제"))
+                            .help("대화 삭제")
+                            .disabled(!state.canDeleteChat)
+                            .padding(.trailing, 4)
+                        }
+                        .background(.white.opacity(chat.id == state.active?.id ? 0.105 : 0),
+                                    in: RoundedRectangle(cornerRadius: 9))
                     }
                 }
             }
