@@ -294,6 +294,11 @@ struct DeckView: View {
                         .font(.caption).foregroundStyle(Palette.quiet).lineLimit(1)
                     if !state.reasoningOptions.isEmpty {
                         Menu {
+                            Button { state.selectReasoning(nil) } label: {
+                                if state.selectedReasoning == nil { Label("Default", systemImage: "checkmark") }
+                                else { Text("Default") }
+                            }
+                            Divider()
                             ForEach(state.reasoningOptions) { effort in
                                 Button { state.selectReasoning(effort) } label: {
                                     if state.selectedReasoning == effort { Label(effort.title, systemImage: "checkmark") }

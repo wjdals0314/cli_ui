@@ -178,7 +178,7 @@ enum DemoCheck {
               !routerKeys.contains(), try openAIKeys.read() == openAIKey,
               !state.saveOpenAIModel(routerKey),
               state.saveOpenAIModel("gpt-6.3-astra"),
-              !state.selectReasoning(.none),
+              !state.selectReasoning(OpenAIReasoning.none),
               state.selectReasoning(.max),
               state.selectedReasoning?.title == "Max"
         else { throw Failure.provider }
@@ -221,6 +221,12 @@ enum DemoCheck {
         guard reopened.active?.id == savedChat.id,
               reopened.active?.turns.last?.text == "OpenAI 재개",
               try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == .xhigh
+        else { throw Failure.provider }
+        guard reopened.selectReasoning(nil), reopened.selectedReasoning == nil,
+              reopened.active?.id == savedChat.id,
+              try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == nil,
+              let resumedDefault = reopened.active,
+              ClaudeRequest(chat: resumedDefault, files: [], text: "기본값").reasoning == nil
         else { throw Failure.provider }
         await reopened.deleteOpenAIKey()
         guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
@@ -278,9 +284,15 @@ enum DemoCheck {
         try await send(state)
         guard let router = state.active, router.provider == .openRouter, router.turns.last?.text == "OpenRouter 시작"
         else { throw Failure.provider }
+        state.text = "초안 유지"
+        guard state.selectReasoning(nil), state.selectedReasoning == nil,
+              state.active?.id == router.id, state.text == "초안 유지",
+              let defaultRouter = state.active,
+              !ClaudeRequest(chat: defaultRouter, files: [], text: "기본값").arguments.contains("--effort")
+        else { throw Failure.provider }
         let restored = workspace()
         await restored.load()
-        guard restored.provider == .openRouter, restored.active?.id == router.id else { throw Failure.provider }
+        guard restored.provider == .openRouter, restored.active?.id == router.id, restored.selectedReasoning == nil else { throw Failure.provider }
         restored.text = "이어서"
         try await send(restored)
         guard restored.active?.turns.last?.text == "OpenRouter 재개" else { throw Failure.provider }
@@ -329,6 +341,10 @@ enum DemoCheck {
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
         restored.switchTo(first)
+        guard restored.selectedReasoning == .high, restored.selectReasoning(nil), restored.selectedReasoning == nil,
+              let defaultConsole = restored.active,
+              !ClaudeRequest(chat: defaultConsole, files: [], text: "기본값").arguments.contains("--effort")
+        else { throw Failure.provider }
         restored.text = "다시 Console에서"
         try await send(restored)
         guard restored.active?.id == first.id, restored.active?.turns.last?.text == "Claude Console 재개",

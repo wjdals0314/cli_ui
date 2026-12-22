@@ -23,7 +23,7 @@ final class Workspace: ObservableObject {
     @Published private(set) var hasOpenAIKey = false
     @Published private(set) var liteLLMInstalled = false
     @Published private(set) var openAIModel = ChatProvider.openAI.model
-    @Published private(set) var openAIReasoning: OpenAIReasoning = .medium
+    @Published private(set) var openAIReasoning: OpenAIReasoning? = .medium
     @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
@@ -91,7 +91,7 @@ final class Workspace: ObservableObject {
         else { return false }
         let changed = active.map { $0.model != id } ?? false
         openAIModel = id
-        if !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(.medium) }
+        if let openAIReasoning, !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(.medium) }
         preferences?.set(id, forKey: Self.openAIModelPreference)
         modelInfo = nil
         if changed { resetDraft() }
@@ -105,7 +105,7 @@ final class Workspace: ObservableObject {
     }
 
     var selectedReasoning: OpenAIReasoning? {
-        if let active { return active.reasoning ?? (provider == .openAI ? .medium : nil) }
+        if let active { return active.reasoning }
         return provider == .openAI ? openAIReasoning : providerDefaults[provider]
     }
 
@@ -114,14 +114,15 @@ final class Workspace: ObservableObject {
         provider == .openAI ? openAIReasoning : providerDefaults[provider]
     }
 
-    private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning) {
+    private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning?) {
         openAIReasoning = value
-        preferences?.set(value.rawValue, forKey: Self.openAIReasoningPreference)
+        preferences?.set(value?.rawValue ?? "default", forKey: Self.openAIReasoningPreference)
     }
 
     @discardableResult
-    func selectReasoning(_ value: OpenAIReasoning) -> Bool {
-        guard !sending, !checking, task == nil, canSave, reasoningOptions.contains(value)
+    func selectReasoning(_ value: OpenAIReasoning?) -> Bool {
+        let options = reasoningOptions
+        guard !sending, !checking, task == nil, canSave, !options.isEmpty, value.map({ options.contains($0) }) ?? true
         else { return false }
         guard var chat = active else {
             if provider == .openAI { setDefaultOpenAIReasoning(value) }
@@ -162,9 +163,9 @@ final class Workspace: ObservableObject {
         loaded = true
         if let id = preferences?.string(forKey: Self.openAIModelPreference), let model = OpenAIModel.preset(id) {
             openAIModel = id
-            if let raw = preferences?.string(forKey: Self.openAIReasoningPreference),
-               let effort = OpenAIReasoning(rawValue: raw), model.efforts.contains(effort) {
-                openAIReasoning = effort
+            if let raw = preferences?.string(forKey: Self.openAIReasoningPreference) {
+                if raw == "default" { openAIReasoning = nil }
+                else if let effort = OpenAIReasoning(rawValue: raw), model.efforts.contains(effort) { openAIReasoning = effort }
             }
         }
         routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel

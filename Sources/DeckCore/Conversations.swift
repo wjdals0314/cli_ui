@@ -113,7 +113,7 @@ public struct Conversation: Codable, Identifiable, Sendable {
         case .openAI: model = openAIModel.flatMap { OpenAIKey.acceptsModel($0) ? $0 : nil } ?? provider.model
         }
         if provider == .openAI, let preset = OpenAIModel.preset(model) {
-            self.reasoning = reasoning.flatMap { preset.efforts.contains($0) ? $0 : nil } ?? .medium
+            self.reasoning = reasoning.flatMap { preset.efforts.contains($0) ? $0 : nil }
         } else {
             self.reasoning = reasoning.flatMap { provider.reasoningOptions(for: model).contains($0) ? $0 : nil }
         }
@@ -144,8 +144,9 @@ public struct Conversation: Codable, Identifiable, Sendable {
     }
 
     @discardableResult
-    public mutating func setReasoning(_ value: OpenAIReasoning) -> Bool {
-        guard provider.reasoningOptions(for: model).contains(value) else { return false }
+    public mutating func setReasoning(_ value: OpenAIReasoning?) -> Bool {
+        let options = provider.reasoningOptions(for: model)
+        guard !options.isEmpty, value.map({ options.contains($0) }) ?? true else { return false }
         reasoning = value
         return true
     }
