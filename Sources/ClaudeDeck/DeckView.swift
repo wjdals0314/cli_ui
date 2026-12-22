@@ -83,7 +83,7 @@ struct DeckView: View {
                                 HStack {
                                     Text(chat.project.url.lastPathComponent).lineLimit(1)
                                     Spacer()
-                                    Text(chat.updated.formatted(.dateTime.month().day())).fixedSize()
+                                    Text(chat.updated.formatted(.dateTime.locale(Locale(identifier: "ko_KR")).month().day())).fixedSize()
                                 }.font(.caption).foregroundStyle(.white.opacity(0.65))
                             }
                             .padding(11).frame(maxWidth: .infinity, alignment: .leading)
@@ -125,7 +125,7 @@ struct DeckView: View {
     private var welcome: some View {
         ViewThatFits(in: .vertical) {
             VStack(spacing: 16) {
-                Image(systemName: "chevron.right.forwardslash.chevron.left")
+                Image(systemName: "chevron.left.forwardslash.chevron.right")
                     .font(.system(size: 26, weight: .medium))
                     .frame(width: 60, height: 60).foregroundStyle(Palette.rust)
                     .background(Palette.orange.opacity(0.27), in: RoundedRectangle(cornerRadius: 18))
@@ -143,7 +143,10 @@ struct DeckView: View {
                     HStack {
                         ForEach(["함수 동작 설명", "버그 원인 분석", "테스트 케이스 제안"], id: \.self) { ask in
                             Button {
-                                state.text = "첨부한 코드에 대해 \(ask)을 해줘."
+                                state.text = ["함수 동작 설명": "이 함수가 어떻게 동작하는지 설명해 줘.",
+                                              "버그 원인 분석": "이 코드에서 버그가 생길 만한 부분과 원인을 찾아 줘."][ask]
+                                    ?? "이 코드에 필요한 테스트 케이스를 제안해 줘."
+                                if state.files.isEmpty { state.chooseFiles() }
                                 focused = true
                             } label: {
                                 Text(ask).padding(.horizontal, 12).frame(height: 33)

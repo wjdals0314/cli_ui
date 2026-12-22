@@ -47,7 +47,7 @@ final class Workspace: ObservableObject {
             notice = DeckError.archive.localizedDescription
         }
         await refresh()
-        if !ready && !demo { setup = true }
+        if !demo && (!ready || chats.isEmpty) { setup = true }
     }
 
     func refresh() async {
@@ -73,6 +73,7 @@ final class Workspace: ObservableObject {
     func start(_ project: ProjectFolder? = nil) {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
+        if active?.turns.isEmpty == true && active?.project == project { return }
         switchTo(Conversation(project: project))
     }
 
