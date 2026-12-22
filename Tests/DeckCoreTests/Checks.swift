@@ -5,6 +5,12 @@ import Foundation
 struct Checks {
     static func main() async {
         do {
+            if CommandLine.arguments.count > 1 {
+                try ProcessChecks.fixture()
+                return
+            }
+            try await ProcessChecks.run()
+            print("PASS  모의 CLI 실행, 세션 재개, 출력 제한, 오류와 취소")
             try SetupChecks.run()
             print("PASS  설치 분기, 승인 일치, 로그인 환경")
             try SessionChecks.run()
