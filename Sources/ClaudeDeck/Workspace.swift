@@ -54,6 +54,8 @@ final class Workspace: ObservableObject {
 
     // Drafts and unapproved edits live only in memory, keyed by their session.
     @Published private var drafts: [UUID?: Draft] = [:]
+    @Published private var unassigned: [ChatProvider: Draft] = [:]
+    var hasUnassignedDraft: Bool { unassigned[provider] != nil }
     private var draft: Draft {
         get { drafts[active?.id] ?? Draft() }
         set { drafts[active?.id] = newValue }
@@ -364,6 +366,7 @@ final class Workspace: ObservableObject {
         provider = value
         preferences?.set(value.rawValue, forKey: Self.providerPreference)
         active = active.map { newSession($0.project) }
+        if active == nil { drafts[nil] = unassigned.removeValue(forKey: value) }
         draft.previousProvider = previous
         rememberSelection()
         refreshProviderStatus()
@@ -434,9 +437,23 @@ final class Workspace: ObservableObject {
         let model = defaultModel
         if draft.preview == nil && active?.turns.isEmpty == true && active?.project == project &&
             active?.model == model && text.isEmpty && files.isEmpty && !editing { return }
-        let firstDraft = active == nil ? text : nil
-        switchTo(newSession(project))
-        if let firstDraft, active?.project == project { text = firstDraft }
+        let session = newSession(project)
+        if active == nil {
+            // Only assigning a project explicitly may take the unassigned input into a session.
+            drafts[session.id] = drafts.removeValue(forKey: nil)
+            active = session
+            rememberSelection()
+        } else {
+            switchTo(session)
+        }
+    }
+
+    func restoreUnassignedDraft() {
+        guard !checking, active != nil, let saved = unassigned.removeValue(forKey: provider) else { return }
+        parkDraft()
+        active = nil
+        drafts[nil] = saved
+        rememberSelection()
     }
 
     func switchTo(_ selection: Conversation) {
@@ -449,14 +466,21 @@ final class Workspace: ObservableObject {
     }
 
     private func parkDraft() {
-        if let active, active.turns.isEmpty, !text.isEmpty || !files.isEmpty || editing || active.reasoning != draftReasoning {
+        guard let active else {
+            if let saved = drafts.removeValue(forKey: nil), !saved.text.isEmpty {
+                unassigned[provider] = saved
+            }
+            return
+        }
+        guard active.turns.isEmpty else { return }
+        if !text.isEmpty || !files.isEmpty || editing || active.reasoning != draftReasoning {
             if draft.number == nil {
                 draftNumber += 1
                 draft.number = draftNumber
             }
             parked.insert(active, at: 0)
-        } else if active?.turns.isEmpty != false {
-            drafts[active?.id] = nil
+        } else {
+            drafts[active.id] = nil
         }
     }
 

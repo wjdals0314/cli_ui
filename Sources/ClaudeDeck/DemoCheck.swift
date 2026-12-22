@@ -488,6 +488,24 @@ enum DemoCheck {
         state.switchTo(draft)
         guard state.text == "프로젝트 초안", state.files.count == 1, state.deleteChat(next.id),
               state.unsent.isEmpty, state.active?.id == draft.id else { throw Failure.deletion }
+        let blank = workspace()
+        await blank.load()
+        guard blank.active == nil else { throw Failure.conversation }
+        blank.text = "폴더 선택 전 글"
+        blank.selectProvider(.openRouter)
+        guard blank.text.isEmpty, !blank.hasUnassignedDraft else { throw Failure.isolation }
+        blank.selectProvider(.openAI)
+        guard blank.text == "폴더 선택 전 글" else { throw Failure.conversation }
+        blank.switchTo(original)
+        guard blank.text.isEmpty, blank.hasUnassignedDraft else { throw Failure.isolation }
+        blank.text = "기존 대화에만"
+        blank.restoreUnassignedDraft()
+        guard blank.text == "폴더 선택 전 글", blank.active == nil else { throw Failure.conversation }
+        blank.start(original.project)
+        guard blank.text == "폴더 선택 전 글", blank.active?.id != original.id,
+              !blank.hasUnassignedDraft else { throw Failure.conversation }
+        blank.switchTo(original)
+        guard blank.text == "기존 대화에만" else { throw Failure.isolation }
     }
 
     private static func checkProviders(_ paths: DeckPaths) async throws {

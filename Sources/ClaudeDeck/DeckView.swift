@@ -101,7 +101,14 @@ struct DeckView: View {
             Text("최근 대화").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.67))
             ScrollView {
                 LazyVStack(spacing: 5) {
-                    if state.chats.isEmpty && state.unsent.isEmpty {
+                    if state.hasUnassignedDraft {
+                        Button { state.restoreUnassignedDraft() } label: {
+                            Label("프로젝트 미지정 초안", systemImage: "square.and.pencil")
+                                .padding(11).frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }.disabled(state.checking)
+                    }
+                    if state.chats.isEmpty && state.unsent.isEmpty && !state.hasUnassignedDraft {
                         Text("첫 질문을 보내면 여기에 저장돼요.")
                             .font(.caption).foregroundStyle(.white.opacity(0.57))
                             .frame(maxWidth: .infinity, alignment: .leading)
