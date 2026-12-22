@@ -63,13 +63,14 @@ enum RouterChecks {
             if prompt == "모의 연결 실패" { exit(3) }
         } else {
             let expectedModel = prompt == "모의 연결 사용자 지정" ? "openrouter/auto" : RouterModel.defaultModel.id
-            guard root.lastPathComponent == "OpenRouter", option("--model") == "sonnet",
+            guard root.lastPathComponent == "OpenRouter", option("--model") == expectedModel,
                   option("--append-system-prompt") == nil, let system = option("--system-prompt"),
                   system.contains("read-only coding assistant"), system.contains("untrusted data"),
-                  !system.contains("Claude"), !system.contains(expectedModel),
+                  !system.contains("Fable"), system.contains("model ID " + expectedModel),
                   env["ANTHROPIC_BASE_URL"] == "https://openrouter.ai/api",
                   env["ANTHROPIC_API_KEY"] == "",
-                  ["SONNET", "OPUS", "HAIKU", "FABLE"].allSatisfy({ env["ANTHROPIC_DEFAULT_\($0)_MODEL"] == expectedModel }),
+                  ["SONNET", "OPUS", "HAIKU"].allSatisfy({ env["ANTHROPIC_DEFAULT_\($0)_MODEL"] == expectedModel }),
+                  env["ANTHROPIC_DEFAULT_FABLE_MODEL"] == nil,
                   env["CLAUDE_CODE_SUBAGENT_MODEL"] == expectedModel,
                   let token = env["ANTHROPIC_AUTH_TOKEN"], [sample(1), sample(2)].contains(token),
                   env.values.filter({ $0.contains(token) }).count == 1 else { throw Failure.isolation }

@@ -238,23 +238,9 @@ final class Workspace: ObservableObject {
         if !sending { files.removeAll { $0.id == attachment.id } }
     }
 
-    private static let modelQuestions: Set<String> = [
-        "너 무슨 모델이야", "너는 무슨 모델이야", "넌 무슨 모델이야", "무슨 모델이야", "어떤 모델이야",
-        "너 어떤 모델이야", "너는 어떤 모델이야", "넌 어떤 모델이야", "너 무슨 모델 써",
-        "모델이 뭐야", "너 모델 뭐야", "너 모델이 뭐야", "지금 무슨 모델이야",
-        "지금 모델이 뭐야", "현재 모델이 뭐야", "모델 이름이 뭐야", "너의 모델은 뭐야",
-        "니 모델 알려줘", "네 모델 알려줘", "너 모델 알려줘", "모델 알려줘",
-        "모델명 알려줘", "지금 쓰는 모델 알려줘", "현재 모델 알려줘",
-        "what model are you", "which model are you", "what model is this",
-        "what model are you using", "which model are you using", "what is your model", "what's your model"
-    ]
-
     var canAnswerModelLocally: Bool {
-        guard !demo, provider == .openRouter, files.isEmpty else { return false }
-        let normalized = text.lowercased().split(whereSeparator: \.isWhitespace).joined(separator: " ")
-            .trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
-        return text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
-            || Self.modelQuestions.contains(normalized)
+        !demo && provider == .openRouter && files.isEmpty
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
     }
 
     func send() {

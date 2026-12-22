@@ -171,21 +171,23 @@ enum DemoCheck {
               restored.files.isEmpty, restored.text.isEmpty else { throw Failure.provider }
         let emptyID = restored.active?.id
         let savedCount = restored.chats.count
-        for lookup in ["너 무슨 모델이야?", "니 모델 알려줘", "/model"] {
-            restored.text = lookup
-            restored.send()
-            guard !restored.sending, restored.modelInfo == "OpenRouter 모델: " + customModel,
-                  restored.active?.id == emptyID, restored.active?.turns.isEmpty == true,
-                  restored.chats.count == savedCount else { throw Failure.provider }
-        }
-        restored.text = "사용자 지정 모델"
+        restored.text = "/model"
+        restored.send()
+        guard !restored.sending, restored.modelInfo == "OpenRouter 모델: " + customModel,
+              restored.active?.id == emptyID, restored.active?.turns.isEmpty == true,
+              restored.chats.count == savedCount else { throw Failure.provider }
+        restored.text = "너 무슨 모델이야?"
         try await send(restored)
-        guard restored.modelInfo == nil, restored.active?.turns.last?.text == "OpenRouter 시작"
+        guard restored.modelInfo == nil, restored.active?.turns.last?.text == "OpenRouter 시작",
+              restored.active?.turns.first?.text == "너 무슨 모델이야?" else { throw Failure.provider }
+        restored.text = "니 모델 알려줘"
+        try await send(restored)
+        guard restored.active?.turns.suffix(2).map(\.text) == ["니 모델 알려줘", "OpenRouter 재개"]
         else { throw Failure.provider }
         let customID = restored.active?.id
         restored.switchTo(router)
         guard restored.modelLabel == router.model, restored.routerModel.id == customModel else { throw Failure.provider }
-        restored.text = "What model are you?"
+        restored.text = "/model"
         restored.send()
         guard restored.modelInfo?.hasSuffix(router.model) == true, !restored.sending,
               restored.active?.turns.count == router.turns.count
