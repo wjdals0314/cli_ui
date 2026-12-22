@@ -31,6 +31,7 @@ enum DemoCheck {
         state.text = "두 번째 대화"
         try await send(state)
         guard state.active?.id != first.id else { throw Failure.conversation }
+        try await checkDraftInput(host, state: state, other: saved)
         let restored = Workspace(paths: paths, demo: true)
         await restored.load()
         guard restored.chats.count == 2, let original = restored.chats.first(where: { $0.id == first.id })
@@ -111,6 +112,27 @@ enum DemoCheck {
     private static func composer(in view: NSView) -> ComposerTextView? {
         if let input = view as? ComposerTextView { return input }
         return view.subviews.lazy.compactMap(composer(in:)).first
+    }
+
+    private static func checkDraftInput(_ host: NSView, state: Workspace, other: Conversation) async throws {
+        try await render(host, "draft-input")
+        guard let current = state.active, let input = composer(in: host) else { throw Failure.typing }
+        let insertion = NSRange(location: NSNotFound, length: 0)
+        input.insertText("초안 ", replacementRange: insertion)
+        input.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0), replacementRange: insertion)
+        guard input.hasMarkedText(), state.text == "초안 한" else { throw Failure.typing }
+        state.switchTo(other)
+        try await render(host, "draft-other")
+        guard let second = composer(in: host), second.string.isEmpty else { throw Failure.typing }
+        second.insertText("한글 선택", replacementRange: insertion)
+        let range = NSRange(location: 0, length: 2)
+        second.setSelectedRange(range)
+        state.switchTo(current)
+        try await render(host, "draft-restored")
+        guard composer(in: host)?.string == "초안 한" else { throw Failure.typing }
+        state.switchTo(other)
+        try await render(host, "selection-restored")
+        guard composer(in: host)?.selectedRange() == range else { throw Failure.typing }
     }
 
     private static func checkComposer(_ host: NSView, window: NSWindow, state: Workspace) async throws {

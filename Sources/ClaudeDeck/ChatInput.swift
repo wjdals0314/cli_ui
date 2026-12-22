@@ -3,7 +3,12 @@ import SwiftUI
 
 // A native text view keeps the typing caret, clicks and IME composition in AppKit.
 struct ChatInput: NSViewRepresentable {
+    final class Cursor {
+        var range: NSRange?
+    }
+
     @Binding var text: String
+    let cursor: Cursor
     let editable: Bool
     let focusRequest: Int
     let submit: () -> Void
@@ -32,7 +37,19 @@ struct ChatInput: NSViewRepresentable {
         input.textContainer?.widthTracksTextView = true
         input.setAccessibilityLabel("Claude Code에 질문하기")
         scroll.documentView = input
+        input.string = text
+        if let range = cursor.range, NSMaxRange(range) <= text.utf16.count {
+            input.setSelectedRange(range)
+            input.scrollRangeToVisible(range)
+        }
         return scroll
+    }
+
+    static func dismantleNSView(_ scroll: NSScrollView, coordinator: Coordinator) {
+        guard let input = scroll.documentView as? ComposerTextView else { return }
+        coordinator.parent.cursor.range = input.selectedRange()
+        input.delegate = nil
+        input.submit = nil
     }
 
     func updateNSView(_ scroll: NSScrollView, context: Context) {
@@ -63,6 +80,14 @@ struct ChatInput: NSViewRepresentable {
 
 final class ComposerTextView: NSTextView {
     var submit: (() -> Void)?
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        // AppKit may defer textDidChange until composition ends, past a click on Send or another chat.
+        if let coordinator = delegate as? ChatInput.Coordinator, coordinator.parent.text != self.string {
+            coordinator.parent.text = self.string
+        }
+    }
 
     override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])

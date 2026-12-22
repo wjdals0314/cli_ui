@@ -25,6 +25,7 @@ final class Workspace: ObservableObject {
     }
     @Published private(set) var installation: Installation?
     private struct Draft {
+        let cursor = ChatInput.Cursor()
         var preview: Conversation?
         var previousProvider: ChatProvider?
         var files: [Attachment] = []
@@ -61,6 +62,7 @@ final class Workspace: ObservableObject {
         get { draft.text }
         set { draft.text = newValue }
     }
+    var composerCursor: ChatInput.Cursor { draft.cursor }
     var composerText: Binding<String> {
         let id = active?.id
         let source = provider

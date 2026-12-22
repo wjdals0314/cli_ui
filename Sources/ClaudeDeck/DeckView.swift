@@ -321,7 +321,8 @@ struct DeckView: View {
                     }.foregroundStyle(Palette.quiet)
                 }
                 ZStack(alignment: .topLeading) {
-                    ChatInput(text: state.composerText, editable: !state.sendingHere, focusRequest: focusRequest, submit: state.send)
+                    ChatInput(text: state.composerText, cursor: state.composerCursor, editable: !state.sendingHere,
+                              focusRequest: focusRequest, submit: state.send)
                         .id(state.active?.id.uuidString ?? state.provider.rawValue)
                     if state.text.isEmpty {
                         Text(state.editing ? "첨부한 파일을 어떻게 고칠지 알려주세요" : "Claude Code에 질문하기").font(.system(size: 15)).foregroundStyle(Palette.quiet)
