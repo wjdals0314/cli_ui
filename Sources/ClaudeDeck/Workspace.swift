@@ -555,6 +555,11 @@ final class Workspace: ObservableObject {
         !demo && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
     }
 
+    var editFileNotice: String? {
+        guard editing, !sendingHere, !canAnswerModelLocally, files.count != 1 else { return nil }
+        return files.isEmpty ? "수정할 파일 한 개를 첨부해 주세요." : "파일 \(files.count)개가 선택됐어요. 수정할 파일 한 개만 남겨 주세요."
+    }
+
     func send() {
         guard !sending, !checking, task == nil, pendingEdit == nil else { return }
         let originalText = text
@@ -566,11 +571,7 @@ final class Workspace: ObservableObject {
             text = ""
             return
         }
-        guard canSave, let chat = active, chat.provider == provider else { return }
-        if editing && files.count != 1 {
-            notice = "코드 수정에는 수정할 기존 파일 한 개를 첨부해 주세요."
-            return
-        }
+        guard canSave, let chat = active, chat.provider == provider, editFileNotice == nil else { return }
         refreshProviderStatus()
         guard ready else { setup = true; return }
         let request = ClaudeRequest(chat: chat, files: files, text: input, proposesEdit: editing)

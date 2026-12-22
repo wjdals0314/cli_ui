@@ -194,7 +194,7 @@ struct DeckView: View {
                     .background(Palette.orange.opacity(0.27), in: RoundedRectangle(cornerRadius: 18))
                 Text(state.active == nil ? "어떤 프로젝트를 살펴볼까요?" : "코드에서 궁금한 점을 물어보세요")
                     .font(.system(size: 27, weight: .bold))
-                Text(state.editing ? "파일 한 개를 첨부하세요. 수정안을 검토하고 승인하면 파일에 적용합니다."
+                Text(state.editing ? "수정안을 검토하고 승인하면 파일에 적용합니다."
                      : "직접 첨부한 코드만 읽고, 파일을 바꾸거나 명령을 실행하지 않아요.")
                     .foregroundStyle(Palette.quiet)
                 if state.active == nil {
@@ -331,6 +331,9 @@ struct DeckView: View {
             if let error = state.notice {
                 Text(error).foregroundStyle(Palette.rust).font(.callout).textSelection(.enabled)
             }
+            if let guidance = state.editFileNotice {
+                Text(guidance).foregroundStyle(Palette.rust).font(.callout)
+            }
             VStack(alignment: .leading, spacing: 12) {
                 if !state.files.isEmpty {
                     VStack(spacing: 3) {
@@ -411,7 +414,7 @@ struct DeckView: View {
                     .accessibilityLabel(state.sendingHere ? "응답 중지" : "보내기")
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(state.sending && !state.sendingHere)
-                    .disabled(!state.sending && (!state.canAnswerModelLocally && (!state.canSave || state.active == nil ||
+                    .disabled(!state.sending && (!state.canAnswerModelLocally && (!state.canSave || state.active == nil || state.editFileNotice != nil ||
                         state.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)))
                 }
             }

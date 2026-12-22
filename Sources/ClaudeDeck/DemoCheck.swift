@@ -71,6 +71,15 @@ enum DemoCheck {
         let original = try Data(contentsOf: url)
         state.toggleEditing()
         state.text = "인사말을 한국어로 바꿔줘"
+        let extra = chat.project.url.appendingPathComponent("Extra.swift")
+        try original.write(to: extra)
+        try state.attach([extra, url])
+        state.send()
+        guard !state.sending, state.editFileNotice != nil, state.chats.isEmpty, let first = state.files.first
+        else { throw Failure.conversation }
+        state.remove(first)
+        guard state.editFileNotice == nil, state.notice == nil, state.files.first?.path == file.path
+        else { throw Failure.conversation }
         try await send(state)
         guard let cancelled = state.pendingEdit, try Data(contentsOf: url) == original
         else { throw Failure.conversation }
