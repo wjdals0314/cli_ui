@@ -20,9 +20,15 @@ final class Workspace: ObservableObject {
     @Published private(set) var canSave = true
     @Published private(set) var provider: ChatProvider = .console
     @Published private(set) var hasRouterKey = false
+    @Published private(set) var hasOpenAIKey = false
+    @Published private(set) var liteLLMInstalled = false
+    @Published private(set) var openAIModel = ChatProvider.openAI.model
+    @Published private(set) var openAIReasoning: OpenAIReasoning = .medium
+    @Published private(set) var routerModel = RouterModel.defaultModel
     @Published var setup = false
     @Published var plan: SetupPlan?
     @Published var notice: String?
+    @Published private(set) var modelInfo: String?
     @Published var setupMessage: String?
     @Published var text = ""
     let demo: Bool
@@ -31,31 +37,126 @@ final class Workspace: ObservableObject {
     private let archive: History
     private let detectInstallation: @Sendable () -> Installation
     private let keys: any RouterKeyStore
+    private let openAIKeys: any RouterKeyStore
     private let preferences: (any ChatPreferences)?
     private static let providerPreference = "ClaudeDeck.selectedProvider"
+    private static let routerModelPreference = "ClaudeDeck.openRouterModel"
+    private static let openAIModelPreference = "ClaudeDeck.openAIModel"
+    private static let openAIReasoningPreference = "ClaudeDeck.openAIReasoning"
     private static let chatPreference = "ClaudeDeck.selectedConversation"
     private var task: Task<Void, Never>?
     private var loaded = false
 
     init(paths: DeckPaths, demo: Bool = false, preferences: (any ChatPreferences)? = nil,
-         keys: any RouterKeyStore = KeychainRouterKeyStore(), responder: (any Responding)? = nil,
+         keys: any RouterKeyStore = KeychainRouterKeyStore(),
+         openAIKeys: any RouterKeyStore = KeychainRouterKeyStore(openAI: true),
+         responder: (any Responding)? = nil,
          detectInstallation: @escaping @Sendable () -> Installation = { Installation.inspect() }) {
         self.paths = paths
         self.demo = demo
         self.detectInstallation = detectInstallation
         self.keys = keys
+        self.openAIKeys = openAIKeys
         self.preferences = demo ? nil : preferences
         self.archive = History(paths: paths)
         if demo { self.client = ExampleClient() }
-        else { self.client = responder ?? ClaudeClient(paths: paths, keyStore: keys) }
+        else { self.client = responder ?? ClaudeClient(paths: paths, keyStore: keys, openAIStore: openAIKeys) }
     }
 
     var cliReady: Bool { (try? installation?.executable()) != nil }
-    var ready: Bool { demo || (cliReady && (provider == .console || hasRouterKey)) }
+    var ready: Bool {
+        demo || (cliReady && (provider == .console || (provider == .openRouter && hasRouterKey)
+                              || (provider == .openAI && hasOpenAIKey && liteLLMInstalled)))
+    }
+
+    var openAIInstallAvailable: Bool { cliReady && (installation?.brew != nil || LiteLLMRuntime(paths: paths).hasLocalPython) }
+
+    var modelLabel: String {
+        provider == .console ? "CLI 기본 모델" : (active?.model ?? defaultModel)
+    }
+
+    private var defaultModel: String {
+        switch provider {
+        case .console: return provider.model
+        case .openRouter: return routerModel.id
+        case .openAI: return openAIModel
+        }
+    }
+
+    @discardableResult
+    func saveOpenAIModel(_ id: String) -> Bool {
+        guard !demo, !sending, !checking, provider == .openAI, let model = OpenAIModel.preset(id)
+        else { return false }
+        let changed = active.map { $0.model != id } ?? false
+        openAIModel = id
+        if !model.efforts.contains(openAIReasoning) { setDefaultOpenAIReasoning(.medium) }
+        preferences?.set(id, forKey: Self.openAIModelPreference)
+        modelInfo = nil
+        if changed { resetDraft() }
+        setupMessage = "새 대화에 사용할 모델을 저장했어요."
+        return true
+    }
+
+    var activeOpenAIPreset: OpenAIModel? {
+        guard !demo, provider == .openAI else { return nil }
+        return OpenAIModel.preset(active?.model ?? openAIModel)
+    }
+
+    var selectedReasoning: OpenAIReasoning {
+        if let active { return active.reasoning ?? .medium }
+        return openAIReasoning
+    }
+
+    private func setDefaultOpenAIReasoning(_ value: OpenAIReasoning) {
+        openAIReasoning = value
+        preferences?.set(value.rawValue, forKey: Self.openAIReasoningPreference)
+    }
+
+    @discardableResult
+    func selectReasoning(_ value: OpenAIReasoning) -> Bool {
+        guard !sending, !checking, task == nil, canSave, activeOpenAIPreset?.efforts.contains(value) == true
+        else { return false }
+        guard var chat = active else { setDefaultOpenAIReasoning(value); return true }
+        guard chat.reasoning != value else { return true }
+        guard chat.setReasoning(value) else { return false }
+        if let index = chats.firstIndex(where: { $0.id == chat.id }) {
+            var updated = chats
+            updated[index] = chat
+            do { try archive.save(updated) }
+            catch { notice = DeckError.archive.localizedDescription; return false }
+            chats = updated
+        }
+        active = chat // Keep the exact session UUID, current draft and selected attachments.
+        return true
+    }
+
+    @discardableResult
+    func saveRouterModel(_ value: String) -> Bool {
+        guard !demo, !sending, !checking, provider == .openRouter else { return false }
+        guard let model = RouterModel(value.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            setupMessage = "OpenRouter에 표시된 제공자/모델 ID를 입력해 주세요."
+            return false
+        }
+        let startsNewChat = active.map { $0.model != model.id } ?? false
+        routerModel = model
+        modelInfo = nil
+        preferences?.set(model.id, forKey: Self.routerModelPreference)
+        if startsNewChat { resetDraft() }
+        setupMessage = startsNewChat ? "모델을 저장하고 새 대화를 열었어요. 이전 대화는 원래 모델로 유지됩니다." : "새 대화에 사용할 모델을 저장했어요."
+        return true
+    }
 
     func load() async {
         guard !loaded else { return }
         loaded = true
+        if let id = preferences?.string(forKey: Self.openAIModelPreference), let model = OpenAIModel.preset(id) {
+            openAIModel = id
+            if let raw = preferences?.string(forKey: Self.openAIReasoningPreference),
+               let effort = OpenAIReasoning(rawValue: raw), model.efforts.contains(effort) {
+                openAIReasoning = effort
+            }
+        }
+        routerModel = preferences?.string(forKey: Self.routerModelPreference).flatMap(RouterModel.init) ?? .defaultModel
         do {
             chats = try archive.load()
             let preferred = preferences?.string(forKey: Self.providerPreference).flatMap(ChatProvider.init(rawValue:))
@@ -71,24 +172,70 @@ final class Workspace: ObservableObject {
             notice = DeckError.archive.localizedDescription
         }
         await refresh()
-        if !demo && (!ready || chats.isEmpty) { setup = true }
+        if !demo && !ready { setup = true }
     }
 
     func refresh() async {
         guard !demo, !checking else { return }
         checking = true
         installation = await Task.detached(priority: .userInitiated, operation: detectInstallation).value
-        refreshRouterStatus()
+        refreshProviderStatus()
         checking = false
     }
 
-    private func refreshRouterStatus() {
-        guard !demo, provider == .openRouter else { return }
-        do { hasRouterKey = try keys.contains() }
-        catch {
-            hasRouterKey = false
-            setupMessage = RouterKeyError.unavailable.localizedDescription
+    private func refreshProviderStatus() {
+        guard !demo else { return }
+        switch provider {
+        case .console: break
+        case .openRouter:
+            do { hasRouterKey = try keys.contains() }
+            catch { hasRouterKey = false; setupMessage = RouterKeyError.unavailable.localizedDescription }
+        case .openAI:
+            liteLLMInstalled = LiteLLMRuntime(paths: paths).installed
+            do { hasOpenAIKey = try openAIKeys.contains() }
+            catch { hasOpenAIKey = false; setupMessage = RouterKeyError.unavailable.localizedDescription }
         }
+    }
+
+    func installLiteLLM() async {
+        guard !demo, !sending, !checking, provider == .openAI, let installation else { return }
+        checking = true
+        setupMessage = "LiteLLM을 이 앱 전용 폴더에 설치하고 있어요. 잠시 걸릴 수 있습니다."
+        defer { refreshProviderStatus(); checking = false }
+        do {
+            try await LiteLLMRuntime(paths: paths).install(using: installation)
+            setupMessage = "LiteLLM 설치를 완료했어요."
+        } catch let error as DeckError {
+            setupMessage = error.localizedDescription
+        } catch {
+            setupMessage = DeckError.liteLLMInstall.localizedDescription
+        }
+    }
+
+    func connectOpenAI(_ value: String) async -> Bool {
+        guard !demo, !sending, !checking, provider == .openAI, !value.isEmpty else { return false }
+        do {
+            let token = try OpenAIKey.validated(value)
+            try openAIKeys.save(token)
+            if hasOpenAIKey || active?.turns.isEmpty == false { resetDraft() }
+            hasOpenAIKey = true
+            setupMessage = liteLLMInstalled ? "OpenAI 키를 저장했어요. 첫 전송에서 연결을 확인합니다."
+                : "OpenAI 키를 저장했어요. LiteLLM을 한 번 설치해 주세요."
+            return true
+        } catch {
+            setupMessage = (error as? RouterKeyError ?? .unavailable).localizedDescription
+            return false
+        }
+    }
+
+    func deleteOpenAIKey() async {
+        guard !demo, !sending, !checking, provider == .openAI else { return }
+        do {
+            try openAIKeys.delete()
+            hasOpenAIKey = false
+            resetDraft()
+            setupMessage = "이 앱의 OpenAI 키를 삭제했어요."
+        } catch { setupMessage = RouterKeyError.unavailable.localizedDescription }
     }
 
     func selectProvider(_ value: ChatProvider) {
@@ -97,11 +244,12 @@ final class Workspace: ObservableObject {
         setupMessage = nil
         provider = value
         resetDraft()
-        refreshRouterStatus()
+        refreshProviderStatus()
     }
 
     private func resetDraft() {
-        active = active.map { Conversation(project: $0.project, provider: provider) }
+        active = active.map { Conversation(project: $0.project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning) }
+        modelInfo = nil
         rememberSelection()
         files = []
         text = ""
@@ -159,8 +307,11 @@ final class Workspace: ObservableObject {
     func start(_ project: ProjectFolder? = nil) {
         guard !sending else { return }
         guard let project = project ?? active?.project else { chooseProject(); return }
-        if active?.turns.isEmpty == true && active?.project == project { return }
-        switchTo(Conversation(project: project, provider: provider))
+        let model = defaultModel
+        if active?.turns.isEmpty == true && active?.project == project && active?.model == model { return }
+        let firstDraft = active == nil ? text : nil
+        switchTo(Conversation(project: project, provider: provider, routerModel: routerModel, openAIModel: openAIModel, reasoning: openAIReasoning))
+        if let firstDraft, active?.project == project { text = firstDraft }
     }
 
     func switchTo(_ chat: Conversation) {
@@ -169,13 +320,30 @@ final class Workspace: ObservableObject {
             guard !demo else { return }
             provider = chat.provider
             setupMessage = nil
-            refreshRouterStatus()
+            refreshProviderStatus()
         }
         active = chat
+        modelInfo = nil
         rememberSelection()
         files = []
         text = ""
         notice = nil
+    }
+
+    var canDeleteChat: Bool { canSave && !sending && !checking && task == nil }
+
+    @discardableResult
+    func deleteChat(_ id: UUID) -> Bool {
+        guard canDeleteChat, chats.contains(where: { $0.id == id }) else { return false }
+        let remaining = chats.filter { $0.id != id }
+        do { try archive.save(remaining) }
+        catch {
+            notice = "대화를 삭제하지 못했어요. 최근 대화는 그대로 유지했어요."
+            return false
+        }
+        chats = remaining
+        if active?.id == id { resetDraft() }
+        return true
     }
 
     func chooseFiles() {
@@ -209,12 +377,24 @@ final class Workspace: ObservableObject {
         if !sending { files.removeAll { $0.id == attachment.id } }
     }
 
+    var canAnswerModelLocally: Bool {
+        !demo && provider != .console && files.isEmpty
+            && text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "/model"
+    }
+
     func send() {
-        guard !sending, !checking, task == nil, canSave, let chat = active, chat.provider == provider else { return }
-        refreshRouterStatus()
-        guard ready else { setup = true; return }
+        guard !sending, !checking, task == nil else { return }
         let input = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty else { return }
+        if canAnswerModelLocally {
+            // A local settings lookup is not a CLI turn and must not mark a new session as resumable.
+            modelInfo = provider.title + " 모델: " + modelLabel
+            text = ""
+            return
+        }
+        guard canSave, let chat = active, chat.provider == provider else { return }
+        refreshProviderStatus()
+        guard ready else { setup = true; return }
         let request = ClaudeRequest(chat: chat, files: files, text: input)
         do { _ = try request.payload() }
         catch { notice = error.localizedDescription; return }
@@ -225,6 +405,7 @@ final class Workspace: ObservableObject {
         files = []
         text = ""
         notice = nil
+        modelInfo = nil
         sending = true
         task = Task {
             defer { sending = false; task = nil }
@@ -236,7 +417,7 @@ final class Workspace: ObservableObject {
             } catch is CancellationError {
                 notice = "요청을 중지했어요. CLI에서 처리한 내용은 세션에 남을 수 있어요."
             } catch let error as RouterKeyError {
-                hasRouterKey = false
+                if provider == .openAI { hasOpenAIKey = false } else { hasRouterKey = false }
                 notice = error.localizedDescription
                 setupMessage = notice
                 setup = true

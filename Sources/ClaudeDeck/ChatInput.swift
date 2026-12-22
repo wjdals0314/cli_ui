@@ -1,0 +1,80 @@
+import AppKit
+import SwiftUI
+
+// A native text view keeps the typing caret, clicks and IME composition in AppKit.
+struct ChatInput: NSViewRepresentable {
+    @Binding var text: String
+    let editable: Bool
+    let focusRequest: Int
+    let submit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSScrollView {
+        let scroll = NSScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.drawsBackground = false
+        let input = ComposerTextView()
+        input.delegate = context.coordinator
+        input.isRichText = false
+        input.importsGraphics = false
+        input.isAutomaticQuoteSubstitutionEnabled = false
+        input.isAutomaticDashSubstitutionEnabled = false
+        input.font = .systemFont(ofSize: 15)
+        input.drawsBackground = false
+        input.textContainerInset = NSSize(width: 1, height: 5)
+        input.isVerticallyResizable = true
+        input.isHorizontallyResizable = false
+        input.autoresizingMask = [.width]
+        input.textContainer?.widthTracksTextView = true
+        input.setAccessibilityLabel("Claude Code에 질문하기")
+        scroll.documentView = input
+        return scroll
+    }
+
+    func updateNSView(_ scroll: NSScrollView, context: Context) {
+        guard let input = scroll.documentView as? ComposerTextView else { return }
+        context.coordinator.parent = self
+        input.submit = submit
+        input.isEditable = editable
+        if input.string != text && !input.hasMarkedText() { input.string = text }
+        if context.coordinator.lastFocus != focusRequest && editable {
+            context.coordinator.lastFocus = focusRequest
+            DispatchQueue.main.async { [weak input] in
+                guard let input, input.isEditable, let window = input.window, window.attachedSheet == nil else { return }
+                window.makeFirstResponder(input)
+            }
+        }
+    }
+
+    final class Coordinator: NSObject, NSTextViewDelegate {
+        var parent: ChatInput
+        var lastFocus: Int
+        init(_ parent: ChatInput) { self.parent = parent; lastFocus = parent.focusRequest }
+
+        func textDidChange(_ notification: Notification) {
+            if let input = notification.object as? NSTextView { parent.text = input.string }
+        }
+    }
+}
+
+final class ComposerTextView: NSTextView {
+    var submit: (() -> Void)?
+
+    override func keyDown(with event: NSEvent) {
+        let modifiers = event.modifierFlags.intersection([.shift, .command, .option, .control])
+        // Let the input method commit marked text before treating Enter as a send.
+        if isEditable, !hasMarkedText(), event.keyCode == 36 || event.keyCode == 76 {
+            if modifiers.isEmpty {
+                if !event.isARepeat { submit?() }
+                return
+            }
+            if modifiers == .shift {
+                insertNewline(nil)
+                return
+            }
+        }
+        super.keyDown(with: event)
+    }
+}

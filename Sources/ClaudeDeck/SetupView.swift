@@ -3,7 +3,6 @@ import DeckCore
 
 struct SetupView: View {
     @ObservedObject var state: Workspace
-    var enterExample: (() -> Void)? = nil
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -51,8 +50,10 @@ struct SetupView: View {
                             "전용 프로필로 인증 · 계정 상태는 조회하지 않아요", info)
                         Text("터미널에서 인증을 마쳤다면 설정을 닫고 질문을 보내세요.")
                             .font(.callout).foregroundStyle(Palette.quiet)
-                    } else {
+                    } else if state.provider == .openRouter {
                         RouterSettings(state: state)
+                    } else {
+                        OpenAISettings(state: state)
                     }
                     if info.managed { Text(DeckError.managed.localizedDescription).foregroundStyle(Palette.rust) }
                 }
@@ -62,9 +63,6 @@ struct SetupView: View {
                 HStack {
                     Link("공식 설치 안내", destination: SetupStep.claude.source)
                     Spacer()
-                    if !state.demo, let enterExample {
-                        Button("오프라인 예제 열기", action: enterExample).disabled(state.checking)
-                    }
                     Button("닫기") { dismiss() }.keyboardShortcut(.cancelAction).disabled(state.checking)
                 }
             }
@@ -98,6 +96,7 @@ private struct RouterSettings: View {
     @ObservedObject var state: Workspace
     @ViewState private var draft = ""
     @ViewState private var confirmingDelete = false
+    @ViewState private var modelDraft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
@@ -109,7 +108,7 @@ private struct RouterSettings: View {
                 }
                 Link("키 발급", destination: URL(string: "https://openrouter.ai/settings/keys")!)
             }
-            Text("Claude 로그인 없이 Sonnet 5를 사용합니다. 질문과 첨부는 OpenRouter로 전송되며 크레딧이 차감될 수 있어요.")
+            Text("Claude 계정 로그인 없이 사용할 수 있어요. 질문과 첨부는 OpenRouter로 전송되며 크레딧이 차감될 수 있어요.")
                 .font(.callout).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
             HStack {
                 SecureField(state.hasRouterKey ? "교체할 새 키 입력" : "OpenRouter API 키 입력", text: $draft)
@@ -125,7 +124,24 @@ private struct RouterSettings: View {
             }
             Text(state.hasRouterKey ? "키를 교체하거나 삭제하면 새 대화가 열립니다." : "이 Mac의 키체인에 저장합니다. 첫 전송 전에는 키의 유효성을 확인하지 않아요.")
                 .font(.caption).foregroundStyle(Palette.quiet)
+            Divider().padding(.vertical, 3)
+            HStack {
+                Label("OpenRouter 모델 ID", systemImage: "cpu").font(.headline)
+                Spacer()
+                Link("모델 목록", destination: URL(string: "https://openrouter.ai/models")!)
+            }
+            HStack {
+                TextField("예: anthropic/claude-sonnet-5", text: $modelDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .accessibilityLabel("OpenRouter 모델 ID")
+                Button("모델 저장") {
+                    if state.saveRouterModel(modelDraft) { modelDraft = state.routerModel.id }
+                }.disabled(modelDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            Text("모델을 바꾸면 새 대화가 열리고 작성 중인 질문과 첨부가 비워져요. 일부 모델은 Claude Code와 호환되지 않을 수 있어요.")
+                .font(.caption).foregroundStyle(Palette.quiet)
         }
+        .onAppear { modelDraft = state.routerModel.id }
         .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
         .disabled(state.checking)
         .onDisappear { draft = "" }
@@ -138,5 +154,78 @@ private struct RouterSettings: View {
         } message: {
             Text("ClaudeDeck의 키체인 항목만 삭제합니다. 기존 대화와 Claude Console 인증은 유지됩니다.")
         }
+    }
+}
+
+private struct OpenAISettings: View {
+    @ObservedObject var state: Workspace
+    @ViewState private var draft = ""
+    @ViewState private var modelDraft = OpenAIModel.recommended.id
+    @ViewState private var confirmingInstall = false
+    @ViewState private var confirmingDelete = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            HStack {
+                Label("OpenAI API 키", systemImage: "key").font(.headline)
+                Spacer()
+                if state.hasOpenAIKey { Label("키 저장됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green) }
+                Link("키 발급", destination: URL(string: "https://platform.openai.com/api-keys")!)
+            }
+            Text("Claude 계정은 필요 없어요. 키는 이 Mac의 키체인에 저장되며, 첫 전송부터 OpenAI API 요금이 적용될 수 있어요.")
+                .font(.callout).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                SecureField(state.hasOpenAIKey ? "교체할 새 키 입력" : "OpenAI API 키 입력", text: $draft)
+                    .privacySensitive().textFieldStyle(.roundedBorder)
+                Button(!state.liteLLMInstalled && state.openAIInstallAvailable ? "저장 및 준비" : (state.hasOpenAIKey ? "키 교체" : "키 저장")) {
+                    let value = draft
+                    draft = ""
+                    Task {
+                        if await state.connectOpenAI(value), !state.liteLLMInstalled, state.openAIInstallAvailable {
+                            confirmingInstall = true
+                        }
+                    }
+                }.disabled(draft.isEmpty).buttonStyle(.borderedProminent)
+                if state.hasOpenAIKey {
+                    Button("키 삭제", role: .destructive) { confirmingDelete = true }
+                }
+            }
+            Divider().padding(.vertical, 3)
+            HStack {
+                Label("LiteLLM", systemImage: "network").font(.headline)
+                Spacer()
+                if state.liteLLMInstalled {
+                    Label("설치됨", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
+                } else {
+                    Button("앱에서 설치") { confirmingInstall = true }.disabled(!state.openAIInstallAvailable)
+                }
+            }
+            Text(state.liteLLMInstalled ? "질문을 보낼 때만 맥 내부에서 실행돼요."
+                 : "Claude Code가 준비되면 여기서 한 번만 설치하세요. Python이 없으면 Homebrew가 필요해요. 터미널 명령은 필요 없어요.")
+                .font(.caption).foregroundStyle(Palette.quiet).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Picker("모델", selection: $modelDraft) {
+                    ForEach(OpenAIModel.presets) { Text($0.title).tag($0.id) }
+                }
+                Button("저장") { state.saveOpenAIModel(modelDraft) }
+                    .disabled(modelDraft == state.openAIModel)
+            }
+            Text("모델 변경은 새 대화부터 적용돼요. 추론 강도는 채팅창에서 선택할 수 있어요.")
+                .font(.caption).foregroundStyle(Palette.quiet)
+        }
+        .onAppear { modelDraft = state.openAIModel }
+        .onDisappear { draft = "" }
+        .padding(12).background(.white, in: RoundedRectangle(cornerRadius: 12))
+        .disabled(state.checking)
+        .alert("LiteLLM을 설치할까요?", isPresented: $confirmingInstall) {
+            Button("취소", role: .cancel) {}
+            Button("설치") { Task { await state.installLiteLLM() } }
+        } message: {
+            Text("필요하면 Homebrew로 Python 3.12를 설치합니다. LiteLLM과 의존성은 PyPI에서 받아 ClaudeDeck 전용 폴더에 설치합니다. API 키나 질문은 보내지 않아요.")
+        }
+        .confirmationDialog("OpenAI 키를 삭제할까요?", isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button("키 삭제", role: .destructive) { draft = ""; Task { await state.deleteOpenAIKey() } }
+            Button("취소", role: .cancel) {}
+        } message: { Text("ClaudeDeck의 OpenAI 키만 삭제합니다. 다른 공급자와 대화는 유지됩니다.") }
     }
 }

@@ -58,13 +58,20 @@ enum RouterChecks {
         if native {
             guard env["ANTHROPIC_AUTH_TOKEN"] == nil, env["ANTHROPIC_BASE_URL"] == nil,
                   env["ANTHROPIC_API_KEY"] == nil, env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == nil,
-                  option("--model") == nil else { throw Failure.isolation }
+                  option("--model") == nil, option("--system-prompt") == nil,
+                  option("--append-system-prompt")?.contains("read-only coding assistant") == true else { throw Failure.isolation }
             if prompt == "모의 연결 실패" { exit(3) }
         } else {
-            guard root.lastPathComponent == "OpenRouter", option("--model") == "sonnet",
+            let expectedModel = prompt == "모의 연결 사용자 지정" ? "openrouter/auto" : RouterModel.defaultModel.id
+            guard root.lastPathComponent == "OpenRouter", option("--model") == expectedModel,
+                  option("--append-system-prompt") == nil, let system = option("--system-prompt"),
+                  system.contains("read-only coding assistant"), system.contains("untrusted data"),
+                  !system.contains("Fable"), system.contains("model ID " + expectedModel),
                   env["ANTHROPIC_BASE_URL"] == "https://openrouter.ai/api",
                   env["ANTHROPIC_API_KEY"] == "",
-                  env["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "anthropic/claude-sonnet-5[1m]",
+                  ["SONNET", "OPUS", "HAIKU"].allSatisfy({ env["ANTHROPIC_DEFAULT_\($0)_MODEL"] == expectedModel }),
+                  env["ANTHROPIC_DEFAULT_FABLE_MODEL"] == nil,
+                  env["CLAUDE_CODE_SUBAGENT_MODEL"] == expectedModel,
                   let token = env["ANTHROPIC_AUTH_TOKEN"], [sample(1), sample(2)].contains(token),
                   env.values.filter({ $0.contains(token) }).count == 1 else { throw Failure.isolation }
             result = (token == sample(1) ? "1" : "2") + (args.contains("--resume") ? " 재개" : " 시작")
@@ -144,6 +151,15 @@ enum RouterChecks {
                 else { throw Failure.leakage }
             }
         }
+        guard let custom = RouterModel("openrouter/auto") else { throw Failure.invalidAccepted }
+        let customChat = Conversation(project: project, provider: .openRouter, routerModel: custom)
+        guard try await client.answer(request(customChat, "사용자 지정")) == "2 시작" else { throw Failure.fixture }
+        for invalid in ["--dangerously-skip-permissions", "openrouter/auto\nOTHER=value", "openrouter/a b", "https://openrouter.ai/api", "default",
+                        "openrouter/../invalid", sample(1), "openrouter/" + String(repeating: "a", count: 160)] {
+            guard RouterModel(invalid) == nil else { throw Failure.invalidAccepted }
+        }
+        guard RouterModel("example/chat-model:free") != nil, RouterModel(RouterModel.defaultModel.id) != nil
+        else { throw Failure.invalidAccepted }
         vault.delete()
         guard !vault.contains() else { throw Failure.wrongKey }
         do { _ = try await client.answer(request(router, "삭제")); throw Failure.unexpectedAnswer }

@@ -5,7 +5,7 @@ import SwiftUI
 // Explicit offline self-check for both SwiftPM and the packaged executable.
 @MainActor
 enum DemoCheck {
-    enum Failure: Error { case rendering, conversation, setup, provider }
+    enum Failure: Error { case rendering, conversation, setup, provider, typing, deletion }
 
     static func run() async throws {
         _ = NSApplication.shared
@@ -14,6 +14,7 @@ enum DemoCheck {
         defer { try? fm.removeItem(at: paths.root) }
         try await checkSetup(paths)
         try await checkProviders(DeckPaths(root: try paths.directory("MockProviders")))
+        try await checkOpenAI(DeckPaths(root: try paths.directory("MockOpenAI")))
         let state = Workspace(paths: paths, demo: true)
         await state.load()
         guard let first = state.active, state.files.count == 1 else { throw Failure.conversation }
@@ -22,7 +23,7 @@ enum DemoCheck {
         let host = NSHostingView(rootView: DeckView(state: state))
         window.contentView = host
         try await render(host, "welcome")
-        try await send(state)
+        try await checkComposer(host, window: window, state: state)
         guard let saved = state.active, saved.id == first.id, saved.turns.count == 2, state.files.isEmpty
         else { throw Failure.conversation }
         state.start()
@@ -41,12 +42,59 @@ enum DemoCheck {
         host.rootView = DeckView(state: restored)
         window.setContentSize(NSSize(width: 900, height: 625))
         try await render(host, "resumed")
+        guard let other = restored.chats.first(where: { $0.id != first.id }) else { throw Failure.deletion }
+        restored.text = "작성 중인 초안"
+        guard restored.deleteChat(other.id), restored.chats.map(\.id) == [first.id],
+              restored.active?.id == first.id, restored.text == "작성 중인 초안",
+              try History(paths: paths).load().map(\.id) == [first.id]
+        else { throw Failure.deletion }
+        guard restored.deleteChat(first.id), !restored.deleteChat(first.id),
+              restored.chats.isEmpty, restored.active?.id != first.id,
+              restored.active?.project == first.project, restored.active?.turns.isEmpty == true,
+              restored.text.isEmpty, try History(paths: paths).load().isEmpty
+        else { throw Failure.deletion }
+        let reopened = Workspace(paths: paths, demo: true)
+        await reopened.load()
+        guard reopened.chats.isEmpty, reopened.active?.id != first.id else { throw Failure.deletion }
+        try await render(host, "deleted")
         window.orderOut(nil)
+    }
+
+    private static func checkComposer(_ host: NSView, window: NSWindow, state: Workspace) async throws {
+        func find(_ view: NSView) -> ComposerTextView? {
+            if let input = view as? ComposerTextView { return input }
+            return view.subviews.lazy.compactMap(find).first
+        }
+        guard let input = find(host), input.isEditable else { throw Failure.typing }
+        state.text = ""
+        await Task.yield()
+        try await render(host, "empty-composer")
+        let insertionPoint = input.convert(NSPoint(x: 12, y: 12), to: host.superview)
+        guard host.hitTest(insertionPoint) === input, window.makeFirstResponder(input),
+              window.firstResponder === input else { throw Failure.typing }
+        input.insertText("한글 입력", replacementRange: NSRange(location: NSNotFound, length: 0))
+        guard state.text == "한글 입력" else { throw Failure.typing }
+        func enter(_ flags: NSEvent.ModifierFlags) throws -> NSEvent {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: flags, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)
+            else { throw Failure.typing }
+            return event
+        }
+        input.keyDown(with: try enter(.shift))
+        guard state.text == "한글 입력\n", !state.sending else { throw Failure.typing }
+        input.insertText("두 번째 줄", replacementRange: NSRange(location: NSNotFound, length: 0))
+        input.keyDown(with: try enter([]))
+        for _ in 0..<100 where state.sending { try await Task.sleep(nanoseconds: 30_000_000) }
+        guard !state.sending, state.active?.turns.first?.text == "한글 입력\n두 번째 줄",
+              state.active?.turns.last?.role == .assistant, state.text.isEmpty else { throw Failure.typing }
     }
 
     private final class MockKeys: RouterKeyStore, @unchecked Sendable {
         private let lock = NSLock()
         private var saved: String?
+        let openAI: Bool
+        init(openAI: Bool = false) { self.openAI = openAI }
         func contains() -> Bool { lock.withLock { saved != nil } }
         func read() throws -> String {
             try lock.withLock {
@@ -55,7 +103,7 @@ enum DemoCheck {
             }
         }
         func save(_ token: String) throws {
-            let valid = try RouterKey.validated(token)
+            let valid = try openAI ? OpenAIKey.validated(token) : RouterKey.validated(token)
             lock.withLock { saved = valid }
         }
         func delete() { lock.withLock { saved = nil } }
@@ -73,6 +121,76 @@ enum DemoCheck {
             guard request.files.isEmpty else { throw Failure.provider }
             return request.provider.title + (request.resuming ? " 재개" : " 시작")
         }
+    }
+
+    private static func checkOpenAI(_ paths: DeckPaths) async throws {
+        let routerKeys = MockKeys(), openAIKeys = MockKeys(openAI: true)
+        let prefs = MockPreferences()
+        let installed = Installation(brew: URL(fileURLWithPath: "/opt/homebrew/bin/brew"),
+                                     claude: URL(fileURLWithPath: "/Example/bin/mock-claude"))
+        func workspace() -> Workspace {
+            Workspace(paths: paths, preferences: prefs, keys: routerKeys, openAIKeys: openAIKeys,
+                      responder: MockClient(), detectInstallation: { installed })
+        }
+        let state = workspace()
+        await state.load()
+        state.start(try ProjectFolder(url: try paths.directory("Sample")))
+        state.selectProvider(.openAI)
+        let openAIKey = ["sk", "proj", UUID().uuidString].joined(separator: "-")
+        let routerKey = ["sk", "or", UUID().uuidString].joined(separator: "-")
+        let wrongAccepted = await state.connectOpenAI(routerKey)
+        let saved = await state.connectOpenAI(openAIKey)
+        guard !wrongAccepted, saved, !state.ready, state.hasOpenAIKey, !state.liteLLMInstalled,
+              !routerKeys.contains(), try openAIKeys.read() == openAIKey,
+              !state.saveOpenAIModel(routerKey),
+              state.saveOpenAIModel("gpt-6.3-astra"),
+              !state.selectReasoning(.none),
+              state.selectReasoning(.max),
+              state.selectedReasoning.title == "Max"
+        else { throw Failure.provider }
+        let host = NSHostingView(rootView: SetupView(state: state))
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.contentView = host
+        defer { window.orderOut(nil) }
+        try await render(host, "openai-first-run", minimum: (550, 355))
+        // A disposable installation marker exercises readiness, not the user's installed gateway.
+        let installedRoot = try paths.directory("LiteLLM-" + LiteLLMRuntime.version)
+        let bin = installedRoot.appendingPathComponent("venv/bin")
+        try FileManager.default.createDirectory(at: bin, withIntermediateDirectories: true)
+        for name in ["python", "litellm"] {
+            let file = bin.appendingPathComponent(name)
+            try Data().write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        }
+        try Data().write(to: installedRoot.appendingPathComponent("ready"))
+        await state.refresh()
+        guard state.ready else { throw Failure.provider }
+        state.text = "OpenAI 테스트"
+        try await send(state)
+        guard let savedChat = state.active, savedChat.provider == .openAI,
+              savedChat.model == "gpt-6.3-astra", savedChat.reasoning == .max, savedChat.turns.last?.text == "OpenAI 시작"
+        else { throw Failure.provider }
+        let reopened = workspace()
+        await reopened.load()
+        guard reopened.ready, reopened.active?.id == savedChat.id,
+              reopened.modelLabel == "gpt-6.3-astra", reopened.selectedReasoning == .max else { throw Failure.provider }
+        reopened.text = "이어서"
+        guard reopened.selectReasoning(.xhigh), reopened.selectedReasoning.title == "XHigh",
+              reopened.active?.id == savedChat.id, reopened.active?.turns.count == savedChat.turns.count,
+              reopened.text == "이어서" else { throw Failure.provider }
+        let composer = NSHostingView(rootView: DeckView(state: reopened))
+        window.contentView = composer
+        window.setContentSize(NSSize(width: 900, height: 610))
+        try await render(composer, "openai-effort-composer")
+        try await send(reopened)
+        guard reopened.active?.id == savedChat.id,
+              reopened.active?.turns.last?.text == "OpenAI 재개",
+              try History(paths: paths).load().first(where: { $0.id == savedChat.id })?.reasoning == .xhigh
+        else { throw Failure.provider }
+        await reopened.deleteOpenAIKey()
+        guard !reopened.ready, !openAIKeys.contains(), reopened.chats.contains(where: { $0.id == savedChat.id })
+        else { throw Failure.provider }
     }
 
     private static func checkProviders(_ paths: DeckPaths) async throws {
@@ -103,7 +221,7 @@ enum DemoCheck {
         state.preview(.console)
         guard state.setup, state.plan == nil, !state.sending, state.chats.count == 1 else { throw Failure.provider }
 
-        let setup = NSHostingView(rootView: SetupView(state: state, enterExample: {}).preferredColorScheme(.light))
+        let setup = NSHostingView(rootView: SetupView(state: state).preferredColorScheme(.light))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: setup.fittingSize),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = setup
@@ -134,11 +252,43 @@ enum DemoCheck {
         window.contentView = host
         window.setContentSize(NSSize(width: 900, height: 610))
         try await render(host, "router-chat")
+        let customModel = "nvidia/nemotron-3.5-super-vl:free"
+        guard !restored.saveRouterModel(token), restored.active?.id == router.id,
+              restored.saveRouterModel(" " + customModel + " "), restored.active?.model == customModel,
+              restored.active?.id != router.id, restored.active?.turns.isEmpty == true,
+              restored.files.isEmpty, restored.text.isEmpty else { throw Failure.provider }
+        let emptyID = restored.active?.id
+        let savedCount = restored.chats.count
+        restored.text = "/model"
+        restored.send()
+        guard !restored.sending, restored.modelInfo == "OpenRouter 모델: " + customModel,
+              restored.active?.id == emptyID, restored.active?.turns.isEmpty == true,
+              restored.chats.count == savedCount else { throw Failure.provider }
+        restored.text = "너 무슨 모델이야?"
+        try await send(restored)
+        guard restored.modelInfo == nil, restored.active?.turns.last?.text == "OpenRouter 시작",
+              restored.active?.turns.first?.text == "너 무슨 모델이야?" else { throw Failure.provider }
+        restored.text = "니 모델 알려줘"
+        try await send(restored)
+        guard restored.active?.turns.suffix(2).map(\.text) == ["니 모델 알려줘", "OpenRouter 재개"]
+        else { throw Failure.provider }
+        let customID = restored.active?.id
+        restored.switchTo(router)
+        guard restored.modelLabel == router.model, restored.routerModel.id == customModel else { throw Failure.provider }
+        restored.text = "/model"
+        restored.send()
+        guard restored.modelInfo?.hasSuffix(router.model) == true, !restored.sending,
+              restored.active?.turns.count == router.turns.count
+        else { throw Failure.provider }
+        restored.start()
+        guard restored.active?.model == customModel else { throw Failure.provider }
+        let archived = try History(paths: paths).load()
+        guard archived.first(where: { $0.id == customID })?.model == customModel else { throw Failure.provider }
         await restored.connectRouter(token + "2")
         guard try keys.read() == token + "2", restored.active?.id != router.id else { throw Failure.provider }
         let reopened = workspace()
         await reopened.load()
-        guard reopened.active == nil, reopened.provider == .openRouter, reopened.chats.count == 2
+        guard reopened.active == nil, reopened.provider == .openRouter, reopened.chats.count == 3, reopened.routerModel.id == customModel
         else { throw Failure.provider }
         await restored.deleteRouterKey()
         guard !keys.contains(), !restored.ready, restored.provider == .openRouter else { throw Failure.provider }
@@ -146,14 +296,14 @@ enum DemoCheck {
         restored.text = "다시 Console에서"
         try await send(restored)
         guard restored.active?.id == first.id, restored.active?.turns.last?.text == "Claude Console 재개",
-              restored.chats.count == 2 else { throw Failure.provider }
+              restored.chats.count == 3 else { throw Failure.provider }
     }
 
     private static func checkSetup(_ paths: DeckPaths) async throws {
         let state = Workspace(paths: paths, detectInstallation: { Installation(brew: nil, claude: nil) })
         await state.load()
         guard state.setup, !state.ready, state.plan == nil else { throw Failure.setup }
-        let host = NSHostingView(rootView: SetupView(state: state, enterExample: {}).preferredColorScheme(.light))
+        let host = NSHostingView(rootView: SetupView(state: state).preferredColorScheme(.light))
         let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
                               styleMask: [.borderless], backing: .buffered, defer: false)
         window.contentView = host

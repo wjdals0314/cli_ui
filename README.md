@@ -1,6 +1,6 @@
 # ClaudeDeck
 
-Claude Code CLI로 선택한 소스 파일을 검토하는 macOS용 SwiftUI 앱입니다. Claude Console과 OpenRouter 중 하나를 선택할 수 있습니다. 프로젝트별로 질문과 답변을 저장하고 원하는 대화의 세션을 이어갑니다. 개인이 만든 독립 프로젝트입니다.
+Claude Code CLI로 선택한 소스 파일을 검토하는 macOS용 SwiftUI 앱입니다. Claude Console, OpenRouter, OpenAI 중 하나를 선택할 수 있습니다. 프로젝트별로 질문과 답변을 저장하고 원하는 대화의 세션을 이어갑니다. 개인이 만든 독립 프로젝트입니다.
 
 ![두 대화를 만든 뒤 첫 번째 예제 세션을 다시 연 모습](Docs/chat.png)
 
@@ -8,7 +8,6 @@ Claude Code CLI로 선택한 소스 파일을 검토하는 macOS용 SwiftUI 앱�
 
 **앱으로 실행** — 로컬에서 만든 `ClaudeDeck.dmg`를 열고 `ClaudeDeck.app`을 응용 프로그램 폴더로 옮겨 실행하세요. 새로 설치할 도구는 첫 실행 때 각각 확인합니다. DMG에 Homebrew나 Claude Code가 포함되지는 않습니다.
 
-**설치나 결제 없이 체험** — 시작 설정에서 **오프라인 예제 열기**를 누르고 미리 첨부된 `Greeting.swift`와 질문을 전송하세요. 모의 응답과 두 번째 질문을 확인한 뒤 **예제 종료**로 돌아올 수 있습니다. 예제는 새 임시 폴더를 사용하고 실제 프로젝트와 대화 기록에 접근하지 않습니다. 예제에는 개인 정보를 입력하지 마세요.
 
 **소스에서 실행** — macOS 14 이상과 Swift 5.9 이상을 제공하는 Xcode 또는 Command Line Tools가 필요합니다. Homebrew를 새로 설치한다면 [공식 지원 조건](https://docs.brew.sh/Installation#macos-requirements)에 맞는 macOS 15 이상을 권장합니다.
 
@@ -18,7 +17,6 @@ cd cli_ui
 swift run ClaudeDeck
 ```
 
-처음부터 오프라인 예제로만 실행하려면 `swift run ClaudeDeck --demo`를 사용하세요. 이 모드에서는 설치와 인증을 실행할 수 없습니다.
 
 ## 실제 채팅 준비
 
@@ -28,7 +26,7 @@ swift run ClaudeDeck
 2. 도구가 모두 없으면 **Homebrew → 설치 안내**에서 출처와 변경 사항, 실제 명령을 검토하세요. **승인하고 터미널에서 진행**을 누르면 [공식 Homebrew 설치기](https://brew.sh/)가 열립니다. 설치기가 안내하는 확인, 개발 도구 설치, macOS 인증은 직접 진행합니다. 앱은 암호를 받거나 관리자 권한을 자동 승인하지 않습니다.
 3. 설치가 끝나면 **다시 확인**을 누르세요. Claude Code가 없으면 같은 절차로 [공식 캐스크](https://formulae.brew.sh/cask/claude-code)를 설치한 뒤 다시 확인합니다. 앱이 실행할 명령은 `brew install --cask claude-code`입니다. 설치 상태가 미리보기와 다르면 승인을 무효화합니다.
 4. 설정 상단에서 사용할 공급자를 선택하세요. 두 경로 모두 서명을 확인한 Claude Code CLI가 필요합니다.
-5. 설정을 닫고 **프로젝트 선택 → 코드 첨부 → 질문 입력 → 보내기** 순서로 사용합니다. 전송 단축키는 ⌘↩, 같은 폴더에서 새 대화는 ⌘N입니다. 질문만 보낼 수도 있습니다. 전송 시 선택한 파일 전체와 질문이 공식 CLI를 통해 화면에 표시된 공급자로 전달됩니다. 답변이 끝나면 앱 안에 표시됩니다.
+5. 설정을 닫고 **프로젝트 선택 → 코드 첨부 → 질문 입력 → 보내기** 순서로 사용합니다. Enter로 전송하고 Shift+Enter로 줄을 바꿉니다. ⌘↩ 전송과 같은 폴더에서 새 대화(⌘N)도 지원합니다. 질문만 보낼 수도 있습니다. 전송 시 선택한 파일 전체와 질문이 공식 CLI를 통해 화면에 표시된 공급자로 전달됩니다. 답변이 끝나면 앱 안에 표시됩니다.
 
 ### OpenRouter로 연결하기
 
@@ -38,7 +36,7 @@ swift run ClaudeDeck
 2. **키 저장됨**은 이 Mac의 Apple 키체인에 저장됐다는 의미입니다. 별도의 유료 시험 요청은 보내지 않습니다. 실제 키 유효성, 크레딧 및 모델 사용 권한은 첫 질문을 전송할 때 확인됩니다. OpenRouter 사용료가 발생할 수 있습니다.
 3. 키를 바꾸려면 새 값을 입력하고 **키 교체**를 누르세요. **키 삭제**는 확인 후 이 앱의 키체인 항목만 지웁니다. OpenRouter에서 발급한 키 자체를 폐기하려면 발급 페이지를 사용하세요. 키 교체·삭제 시 새 대화가 열립니다.
 
-[OpenRouter 공식 가이드](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration)에 따라 기본 모델을 `anthropic/claude-sonnet-5[1m]`으로 고정하고 CLI의 Sonnet 역할로 요청합니다. 현재 이 조합만 지원합니다. OpenRouter는 Anthropic이 직접 제공하는 경로에서만 Claude Code 호환성을 보장합니다. OpenRouter 내부의 추론 제공업체 선택과 장애 시 라우팅은 [OpenRouter의 설정](https://openrouter.ai/settings/privacy)에 따릅니다. Anthropic만 사용해야 한다면 OpenRouter에서 해당 경로만 허용하세요.
+[OpenRouter 공식 가이드](https://openrouter.ai/docs/cookbook/coding-agents/claude-code-integration)에 따라 기본값은 `anthropic/claude-sonnet-5[1m]`입니다. **시작 설정 → OpenRouter → OpenRouter 모델 ID**에서 [OpenRouter 모델 목록](https://openrouter.ai/models)의 `제공자/모델` ID를 복사하고 **모델 저장**을 누르면, 선택한 모델로 새 대화를 시작합니다. 기존 대화의 모델은 바뀌지 않습니다. 저장 시에는 ID 형식만 검사하며 실제 호환성과 접근 권한은 첫 전송 결과로 확인할 수 있습니다. OpenRouter는 Anthropic이 직접 제공하는 경로에서만 Claude Code 호환성을 보장합니다. `/model`은 앱이 저장된 요청 모델 ID를 오프라인에서 보여주는 명령입니다. “너 무슨 모델이야?” 같은 일반 문장은 다른 메시지처럼 Claude Code CLI로 보내고 응답을 채팅에 표시합니다. 앱은 선택한 모델 ID를 CLI에 직접 넘기며, 답변에 쓰이는 세션 정보는 요청 모델을 뜻하고 실제 제공업체를 독립적으로 검증하는 값은 아닙니다. OpenRouter 내부의 추론 제공업체 선택과 장애 시 라우팅은 [OpenRouter의 설정](https://openrouter.ai/settings/privacy)에 따릅니다. 새 OpenRouter 대화는 Claude 기본 프롬프트 대신 앱의 읽기 전용 안내를 사용합니다. 기존 대화의 CLI 세션에는 처음 시작할 때의 프롬프트가 남을 수 있습니다. Anthropic만 사용해야 한다면 OpenRouter에서 해당 경로만 허용하세요.
 
 - OpenRouter 요청을 보낼 때만 전용 키체인 항목의 값을 가져옵니다. 자식 프로세스 환경에 `ANTHROPIC_AUTH_TOKEN`을 전달하고 `ANTHROPIC_API_KEY`는 명시적으로 비웁니다. `ANTHROPIC_BASE_URL`은 `https://openrouter.ai/api`로 고정합니다. CLI가 `/v1/messages`를 붙여 직접 호출하며 별도 프록시는 필요하지 않습니다.
 - 키는 셸 설정, CLI 인수, 설치 스크립트, 대화 기록에 넣지 않습니다. 키처럼 보이는 내용은 전송과 답변 저장 단계에서 차단합니다. 질문, 파일, 오류 보고서에 키를 붙여 넣지 마세요.
@@ -60,7 +58,17 @@ swift run ClaudeDeck
 - CLI는 대화별 전용 폴더에서 실행합니다. 환경 변수를 허용 목록으로 제한하고 전용 HOME과 프로필을 사용합니다. 프로젝트의 설정이나 셸 환경을 가져오지 않습니다. 질문과 파일은 실행 인자에 끼워 넣지 않고 JSON 표준 입력으로 전달합니다.
 - [CLI 제한 옵션](https://code.claude.com/docs/en/cli-reference)을 함께 사용합니다. 안전 모드와 제한 모드, 빈 도구 목록, 빈 MCP 설정, 훅·플러그인·슬래시 명령 비활성화, 권한 요청 거부를 적용합니다. 알려진 관리형 설정 경로가 감지되면 실행을 중단합니다. 이 격리는 CLI 설정에 기반하며 macOS 전역 정책이나 독립된 가상 머신 수준의 격리를 보장하지 않습니다.
 
+## OpenAI 연결
+
+1. **시작 설정 → OpenAI**에서 OpenAI API 키를 붙여 넣고 **저장 및 준비**를 선택합니다.
+2. 처음 한 번 앱 안에서 LiteLLM 설치를 승인합니다. Claude Code가 먼저 준비되어 있어야 합니다. 호환 Python이 없으면 Homebrew로 Python 3.12를 설치하고, PyPI에서 LiteLLM과 의존성을 받아 앱 전용 환경을 만듭니다. 별도의 터미널 명령은 필요하지 않습니다.
+3. 프로젝트 폴더를 선택하고 질문을 보냅니다. GPT-6.3 Astra, GPT-6.2 Sol(기본), GPT-6.1 Terra, GPT-6 Luna를 선택할 수 있습니다. 모델 변경은 새 채팅부터 적용됩니다. 채팅창의 보내기 버튼 왼쪽에서 **Low, Medium, High, XHigh, Max**를 고릅니다. Terra와 Luna에는 **Off**도 있습니다. 강도는 현재 대화의 다음 질문부터 적용되고, 기록이나 초안을 초기화하지 않습니다. 실제 API 과금 및 모델 이용 권한은 첫 요청에 적용됩니다.
+
+키는 OpenRouter와 별도의 macOS 키체인 항목에 저장됩니다. Claude Code에는 매 요청마다 새로 만든 로컬 토큰만 전달합니다. LiteLLM이 이 Mac 안의 루프백에서 필요한 동안만 실행되며 OpenAI에 요청합니다. OpenAI에서 오류가 나도 다른 공급자로 다시 보내지 않습니다. 기존 앱의 읽기 전용 제한은 그대로입니다.
+
 ## 저장과 재개
+
+- 최근 대화 오른쪽의 휴지통을 누르고 확인하면 해당 대화의 앱 기록이 삭제됩니다. 현재 대화를 삭제하면 같은 프로젝트에서 빈 대화로 돌아갑니다. CLI 자체 기록이나 다른 대화는 삭제하지 않습니다.
 
 - 설정의 공급자를 변경하면 같은 폴더에서 새 UUID로 시작하며 작성 중인 질문과 첨부는 비워집니다. 기존 채팅은 유지되며 사이드바에서 직접 열면 저장된 공급자와 모델이 적용됩니다. 원래 v1 대화는 Console의 CLI 기본 모델로 복원합니다. 공급자와 모델이 불일치하면 재개하지 않습니다.
 - Console의 기존 홈과 프로필은 유지하고 OpenRouter는 앱 저장 폴더의 `OpenRouter/` 아래에 별도 홈, 프로필, 임시 디렉터리와 세션을 둡니다. 앱 환경설정에는 선택한 공급자와 대화 식별자를 저장합니다.
